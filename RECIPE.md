@@ -53,9 +53,10 @@ Left to right, the same as Herdr's `main` layout with a third column:
   that any of its terminals printed (and every helper terminal they started, live or finished), plus
   the newest PR of each agent's branch. Not every PR you authored: a session is what its terminals
   produced.
-- **Which agent** a PR goes under (`groupsOf`): the agent that created it, which is the one agent in
-  its own worktree on the PR's branch (a folder no other agent sits in); else the terminal that first
-  printed or named it; a helper started with `hc run` counts as its parent. A PR found only by a
+- **Which agent** a PR goes under (`groupsOf`): the agent that created it, which is the terminal
+  where `gh pr create` printed it (`urls.js` `createdLinks`: its link alone on a line, within 250
+  lines after the command); else the one agent in its own worktree on the PR's branch (a folder no
+  other agent sits in); else the terminal that first printed or named it; a helper started with `hc run` counts as its parent. A PR found only by a
   branch in a shared folder goes under "Other PRs". An agent that ended keeps its PRs under its last
   name, marked ended. A plain shell is a group only when it created a PR.
 - **Clicks**: an agent header goes to the agent (switching space, and back to the terminals from the
@@ -114,7 +115,7 @@ Left to right, the same as Herdr's `main` layout with a third column:
     agent's choices and the keys that pick one): pure, tested under node.
   - Icons: `pull-request.svg`, `git-branch.svg`, `spinner.svg`, `chevron-*.svg`, `kanban.svg`.
 - State: `<app home>/orchestrator-board.state.json`: found PRs per space with every terminal that
-  named each (`seen`) or the branch that found it, hidden ones, merged and closed PRs, rejected
+  named each (`seen`), the one that opened it (`creator`) or the branch that found it, hidden ones, merged and closed PRs, rejected
   references, git remotes per folder, agents' last names and icons, the version|turn|status each
   terminal was read at, folded spaces, the kanban's scope, counters. Settings:
   `<app home>/orchestrator-board.json`, optional: `{ "githubUser": "<login>" }` picks which `gh`
@@ -138,6 +139,10 @@ Left to right, the same as Herdr's `main` layout with a third column:
   repo and doesn't count.
 - In a checkout several agents share, every one of them is on the same branch: the branch says nothing
   about who made a PR. Only an agent alone in its folder owns the PRs on its branch.
+- A long `--body` puts the new PR's link far below `gh pr create` (79 lines in a real Copilot run).
+  A link alone on a line is strict enough to allow a wide window; "READY <url>" never counts.
+- Claude Code collapses tool output, so a PR it opened usually shows only as a mention; it then
+  owns the PR by naming it first, unless another terminal shows the `gh pr create`.
 - "First to name it" is when the board first saw it in a terminal: close to the real order once the
   board runs, a best guess for links printed before it started.
 - Agents' TUIs wrap long lines themselves (Claude Code, Copilot): a link that runs to the end of a

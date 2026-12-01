@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { prUrls, prRefs } from "../mods/orchestrator-board/urls.js";
+import { prUrls, prRefs, createdLinks } from "../mods/orchestrator-board/urls.js";
 import { parsePr, parseRemote, buildQuery, readResult } from "../mods/orchestrator-board/github.js";
 import { columnOf, groupsOf, nextBadge } from "../mods/orchestrator-board/model.js";
 
@@ -161,4 +161,30 @@ test("prRefs skips bare numbers, words that aren't repos, and parts of links", (
   assert.deepEqual(prRefs("see https://github.com/a/b/pull/5#discussion_r1", ["acme"]), ["https://github.com/a/b/pull/5"]);
   assert.deepEqual(prRefs("billing-api#467", []), []); // no owner known: can't tell whose repo
   assert.deepEqual(prRefs("tools#9", ["acme", "octo"]).sort(), ["https://github.com/acme/tools/pull/9", "https://github.com/octo/tools/pull/9"]);
+});
+
+test("createdLinks finds the PR a terminal opened with gh pr create, not ones it only relays", () => {
+  const box = (l) => `  ${l}`.padEnd(70) + "┃";
+  const copilot = [
+    box("$ gh pr create --title \"perf(db): tune the chart\" --body \"$(cat <<'EOF'"),
+    box("  Roll the chart out outside peak hours."),
+    ...Array.from({ length: 90 }, (_, i) => box(`  body line ${i}`)),
+    box("  EOF"),
+    box("  )\""),
+    box("https://github.com/acme/billing-api/pull/466"),
+    box("hint: if you need to wait for this pull request to be reviewed, use this instead of polling:"),
+    box("    gh event listen --resource https://github.com/acme/billing-api/pull/466 --event x"),
+  ].join("\n");
+  assert.deepEqual(createdLinks(copilot), ["https://github.com/acme/billing-api/pull/466"]);
+  const orchestrator = "Implementer says:\nREADY https://github.com/acme/billing-api/pull/466\nNext, merge #467.";
+  assert.deepEqual(createdLinks(orchestrator), []);
+  // A link alone on a line without a gh pr create before it is a mention, not a creation.
+  assert.deepEqual(createdLinks("Opened earlier:\nhttps://github.com/acme/billing-api/pull/12"), []);
+});
+
+test("the terminal that ran gh pr create owns the PR, ahead of anyone who named it first", () => {
+  const a = pr({ url: "https://github.com/o/r/pull/466" });
+  const shared = { branch: "perf/x", cwd: "/repo" };
+  const { groups } = groupsOf({ panes: [pane("t1", shared), pane("t19", shared)], prs: [{ url: a.url, pr: a, entry: { seen: { t1: 10, t19: 50 }, creator: "t19" } }] });
+  assert.deepEqual(groups.map((g) => [g.terminal, g.prs.length]), [["t1", 0], ["t19", 1]]);
 });

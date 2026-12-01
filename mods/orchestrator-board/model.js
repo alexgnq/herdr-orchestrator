@@ -2,8 +2,8 @@
 // calls), so tests run it under plain node.
 //
 // A space is a session. In it, every agent is a group, and each PR goes under the agent that created
-// it: the agent in its own worktree on the PR's branch, else the agent that first printed or named it
-// (`gh pr create` prints the link in the terminal that ran it, before anyone else mentions it).
+// it: the terminal that ran `gh pr create` for it, else the agent in its own worktree on the PR's
+// branch, else the agent that first printed or named it.
 
 export const BASE = new Set(["main", "master", "trunk", "develop"]);
 export const DAY = 86400000;
@@ -57,7 +57,8 @@ export const namedBy = (entry) => entry?.seen ?? (entry?.by && !entry.branch ? {
 
 // One space's groups.
 //   panes:    the space's terminal panes: { pane, terminal, status, branch, cwd, name, title, program }
-//   prs:      [{ url, pr, entry }] visible PRs (pr non-null); entry: { seen: { terminal: at }, branch? }
+//   prs:      [{ url, pr, entry }] visible PRs (pr non-null);
+//             entry: { seen: { terminal: at }, creator?: terminal that opened it, branch? }
 //   branchPr: { "cwd\nbranch": url | null }
 //   parents:  { terminal: parent terminal }: a helper an agent started counts as that agent
 //   names:    { terminal: { name, program } } remembered for agents that have ended
@@ -83,10 +84,11 @@ export function groupsOf({ panes, prs, branchPr = {}, parents = {}, names = {}, 
     const fixer = onBranch.find((p) => p.status === "working") ?? null;
     const { column, reason } = columnOf(pr, fixer);
     if (column === "done" && now - Date.parse(pr.mergedAt ?? pr.closedAt ?? 0) > DAY) { older++; continue; }
-    // The creator: the one agent in its own worktree on the PR's branch, else the first to name it.
+    // The creator: the terminal that opened it, else the one agent in its own worktree on the PR's
+    // branch, else the first to name it.
     const builders = onBranch.filter((p) => inFolder.get(p.cwd) === 1);
     const first = Object.entries(namedBy(entry)).map(([t, at]) => ({ t: root(t), at })).sort((a, b) => a.at - b.at)[0]?.t;
-    const owner = (builders.length === 1 ? root(builders[0].terminal) : null) ?? first ?? "other";
+    const owner = (entry?.creator ? root(entry.creator) : null) ?? (builders.length === 1 ? root(builders[0].terminal) : null) ?? first ?? "other";
     owned.set(owner, [...(owned.get(owner) ?? []), { url, pr, column, reason, fixer }]);
   }
   const newest = (a, b) => String(b.pr.createdAt ?? "").localeCompare(String(a.pr.createdAt ?? ""));

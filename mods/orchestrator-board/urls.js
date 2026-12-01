@@ -34,6 +34,22 @@ export function prUrls(text) {
   return [...found];
 }
 
+// The PRs this terminal opened: `gh pr create` prints the new PR's link on a line of its own. A link
+// alone on a line, up to 250 lines after a `gh pr create` (a long --body comes in between), counts;
+// a "READY <url>" or a mention in a sentence doesn't, so an orchestrator relaying links isn't taken
+// for their creator.
+export function createdLinks(text) {
+  const lines = String(text ?? "").split("\n").map((l) => l.replace(BOX, " ").trim());
+  const found = new Set();
+  let since = -1;
+  lines.forEach((l, i) => {
+    if (/\bgh\s+pr\s+create\b/.test(l)) since = i;
+    const m = since >= 0 && i - since <= 250 ? /^https:\/\/github\.com\/([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+)\/pull\/(\d+)$/.exec(l) : null;
+    if (m) { found.add(url(m[1], m[2], m[3])); since = -1; }
+  });
+  return [...found];
+}
+
 // Full links, "owner/repo#n", and "repo#n" for each of `owners` (the owners of the repos the space
 // works in). Candidates, to check with GitHub.
 export function prRefs(text, owners = []) {

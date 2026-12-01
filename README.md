@@ -84,9 +84,9 @@ you. With [Corgi's PR review](https://github.com/saefty/herdr-corgi) in your lay
   once a minute; otherwise a link could scroll away before the turn ends.
 - **Branches:** it also asks GitHub for the PR of every pane's branch, so give each agent its own
   worktree.
-- **Which agent:** a PR goes under the agent that created it. That's the agent in its own worktree
-  on the PR's branch; otherwise the agent that printed or named it first, since `gh pr create`
-  prints the link in the terminal that ran it. So an implementer keeps its PR even when the
+- **Which agent:** a PR goes under the agent that created it. That's the terminal where
+  `gh pr create` printed its link; else the agent in its own worktree on the PR's branch; else the
+  agent that printed or named it first. So an implementer keeps its PR even when the
   orchestrator relays the link. A helper an agent started (`hc run`) counts as that agent. A PR
   found only by a branch in a folder several agents share goes under *Other PRs*.
 

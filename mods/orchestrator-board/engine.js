@@ -17,7 +17,7 @@
 
 import { spaces, panes, terminals, exec, hc, appHome, window, setShared, notify, setBadge, layout, run } from "herdr";
 import * as fs from "fs/promises";
-import { prRefs } from "./urls.js";
+import { prRefs, createdLinks } from "./urls.js";
 import { API, buildQuery, readResult, parseRemote } from "./github.js";
 import { groupsOf, namedBy, agentName, workBranch, pending, nextBadge } from "./model.js";
 
@@ -30,7 +30,7 @@ const REJECTED_MS = 7 * 86400000; // a reference that isn't a PR is not asked ab
 const SCREEN_MS = 60000; // a working agent whose history hc can't read is read this often
 // Part of the turn|status each terminal was last read at: raise it when reading finds more (a new
 // kind of reference), and every terminal is read once more.
-const READ_VERSION = 2;
+const READ_VERSION = 4;
 const BATCH = 40;
 const REV = "orchestrator-board.rev";
 
@@ -383,6 +383,11 @@ export function tick(cx, force = false) {
         // hc gives only the screen of a blocked agent too; that says nothing about its history.
         if (out.how === "screen" && t.status !== "blocked") E.screenOnly.add(t.address);
         for (const url of prRefs(out.text, ownersOf(t.space, agents))) remember(t.space, url, t.address);
+        // The terminal that ran `gh pr create` for a PR created it: that decides whose it is.
+        for (const url of createdLinks(out.text)) {
+          const e = E.state.found[t.space]?.[url];
+          if (e && !e.creator) { e.creator = t.address; E.dirty = true; }
+        }
       }
       const items = branchItems(all, local, agents);
       if (due) {
