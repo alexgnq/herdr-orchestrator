@@ -42,7 +42,12 @@ To use a `gh` account other than the active one, create `~/.config/herdr-app/orc
 - The **side board** lists each space's cards, the ones that need you first.
 - **⌘K** swaps the terminals for the full-width **kanban**, one lane per space, and back. Its
   **All sessions / This space** switch shows every session or only the one you're in.
-- Click a card to go to its agent. Click `repo #n` to open the PR. Hover a card to hide it (×).
+- Two kinds of card. A **PR card** is filled and starts with a pull-request mark in its state's
+  color (green open, gray draft, purple merged, red closed), then `repo #n`, the title, its branch,
+  and a row for every agent on that branch. A **session card** is an agent without a PR yet: no fill,
+  led by the agent's own icon and name.
+- Click a card or an agent row to go to the agent. Click `repo #n` to open the PR. Hover a PR card
+  to hide it (×).
 
 ### Act from a card
 

@@ -102,6 +102,22 @@ test("an agent whose PR merged before today stays visible as an agent, not a car
   assert.deepEqual(others.map((a) => a.pane), ["p9"]);
 });
 
+test("every agent on a PR's branch is on its card; the card goes by the most urgent", () => {
+  const a = pr({ url: "https://github.com/o/r/pull/66" });
+  const lead = { pane: "p1", terminal: "t1", status: "idle", branch: "perf/x", cwd: "/r" };
+  const helper = { pane: "p2", terminal: "t2", status: "blocked", branch: "perf/x", cwd: "/wt/x" };
+  const other = { pane: "p3", terminal: "t3", status: "working", branch: "perf/x", cwd: "/wt/y" };
+  const { cards, others } = cardsOf({
+    agents: [lead, helper, other], prs: [{ url: a.url, pr: a }],
+    branchPr: { "/r\nperf/x": a.url, "/wt/x\nperf/x": a.url, "/wt/y\nperf/x": a.url },
+  });
+  assert.equal(cards.length, 1);
+  assert.deepEqual(cards[0].agents.map((x) => x.pane), ["p1", "p2", "p3"]);
+  assert.equal(cards[0].agent.pane, "p2");
+  assert.equal(cards[0].column, "needs");
+  assert.equal(others.length, 0);
+});
+
 test("a plain shell on a branch links its PR but is no card of its own", () => {
   const shell = { pane: "p5", status: null, branch: "feat/x", cwd: "/wt/x" };
   const a = pr({ url: "https://github.com/o/r/pull/4" });

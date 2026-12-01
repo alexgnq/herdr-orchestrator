@@ -68,7 +68,9 @@ export default class OrchestratorBoard extends View {
     } else if (c.url) exec("open", [c.url]);
   }
 
-  // One change: its PR (repo, number, CI, threads, review, state) and the agent on its branch.
+  // A card is a PR (filled: the pull-request mark in its state's color, repo #n, title, branch, and a
+  // row per agent on its branch) or an agent's session without a PR (unfilled: the agent's own icon
+  // and name). Both carry the buttons that send something.
   card(t, space, c) {
     const { pr, agent } = c;
     const id = `${space.id}|${c.id}`;
@@ -80,11 +82,11 @@ export default class OrchestratorBoard extends View {
     const state = !pr ? null : pr.state === "MERGED" ? ["Merged", t.ansi5] : pr.state === "CLOSED" ? ["Closed", t.dim] : pr.isDraft ? ["Draft", t.dim] : null;
     const decision = !pr || done ? null
       : { APPROVED: ["Approved", t.ansi2], CHANGES_REQUESTED: ["Changes", t.ansi1], REVIEW_REQUIRED: ["Needs approval", t.dim] }[pr.reviewDecision] ?? null;
+    const mark = !pr ? null : pr.state === "MERGED" ? t.ansi5 : pr.state === "CLOSED" ? t.ansi1 : pr.isDraft ? t.dim : t.ansi2;
     const action = (key, label, tip, fn) => div().id(`${key}-${id}`).flex_none().px(5).rounded(4).text_color(t.dim)
       .hover((s) => s.bg(t.raised).text_color(t.foreground)).tooltip(tip)
       .on_click((_e, cx) => { cx.stop_propagation(); this.hovered = null; fn(); cx.notify(); })
       .child(label);
-    const pic = agent ? icon(agent.program, 13, t.foreground) : null;
     // Buttons that send something: only where there's something to send.
     const sends = [];
     if (agent && c.reason === "Asks you") sends.push(["ask", "Answer…", "See what it asks and answer it"]);
@@ -95,49 +97,67 @@ export default class OrchestratorBoard extends View {
       .hover((s) => s.bg(t.raised)).tooltip(tip)
       .on_click((_e, cx) => { cx.stop_propagation(); this.openSend(kind, space, c); })
       .child(label);
+    const branchLine = (branch) => h_flex().gap(5).items_center().text_size(11).text_color(t.dim)
+      .child(svg(`${ASSET}/git-branch.svg`).size(10).flex_none())
+      .child(div().min_w(0).flex_1().truncate().child(branch));
+    // One agent on the PR's branch: its icon, name and status; a click goes to it.
+    const agentRow = (a) => h_flex().id(`agent-${id}-${a.pane}`).gap(6).items_center().px(4).h(22).rounded(5).text_size(11.5)
+      .when(a.focused, (el) => el.bg(t.selected))
+      .hover((s) => s.bg(t.raised)).tooltip(`Go to ${agentName(a)}`)
+      .on_click((_e, cx) => { cx.stop_propagation(); this.open(space, { agent: a }); })
+      .when(Boolean(icon(a.program, 13, t.foreground)), (el) => el.child(icon(a.program, 13, t.foreground)))
+      .child(div().min_w(0).flex_1().truncate().text_color(a.status === "idle" ? t.muted : t.foreground).child(agentName(a)))
+      .child(this.status(t, a.status));
 
-    return v_flex()
+    const base = v_flex()
       .id(`card-${id}`)
       .flex_none()
       .px(9)
       .py(7)
-      .gap(3)
+      .gap(4)
       .rounded(8)
-      .bg(t.surface)
       .border(1)
-      .border_color(c.column === "needs" ? t.blocked : agent?.focused ? t.accent : t.border)
+      .border_color(c.column === "needs" ? t.blocked : agent?.focused && !pr ? t.accent : t.border)
       .cursor_pointer()
-      .hover((s) => s.bg(t.hover))
-      .tooltip(pr ? `${c.url}${c.by ? `\nSeen in terminal ${c.by}` : ""}` : "Focus this agent")
       .on_hover((on, cx) => {
         if (on) this.hovered = id;
         else if (this.hovered === id) this.hovered = null;
         cx.notify();
       })
-      .on_click(() => this.open(space, c))
+      .on_click(() => this.open(space, c));
+    const buttons = (el) => el.when(sends.length > 0, (e2) => e2.child(h_flex().pt(2).gap(6).flex_wrap().children(sends.map(button))));
+
+    if (!pr) {
+      // An agent's session without a PR: no fill, its own icon and name lead.
+      const pic = icon(agent.program, 15, t.foreground);
+      return buttons(base.bg(t.chrome).hover((s) => s.bg(t.hover)).tooltip(`Go to ${agentName(agent)}`)
+        .child(h_flex().gap(7).items_center()
+          .when(Boolean(pic), (el) => el.child(pic))
+          .child(div().min_w(0).flex_1().truncate().text_size(12.5).text_color(t.foreground).child(agentName(agent)))
+          .when(Boolean(c.reason), (el) => el.child(chip(c.reason, t.blocked).text_size(11)))
+          .child(this.status(t, agent.status)))
+        .child(h_flex().gap(8).items_center().text_size(11).text_color(t.dim)
+          .child(div().flex_none().child("Session · no PR yet"))
+          .when(Boolean(agent.branch), (el) => el.child(div().min_w(0).flex_1().child(branchLine(agent.branch))))));
+    }
+
+    return buttons(base.bg(t.surface).hover((s) => s.bg(t.hover)).tooltip(`${c.url}${c.by ? `\nSeen in terminal ${c.by}` : ""}`)
       .child(h_flex().gap(6).items_center().text_size(11).text_color(t.dim)
-        .when(Boolean(pr), (el) => el.child(div().id(`num-${id}`).min_w(0).truncate().hover((s) => s.text_color(t.accent))
+        .child(svg(`${ASSET}/pull-request.svg`).size(12).flex_none().text_color(mark))
+        .child(div().id(`num-${id}`).min_w(0).truncate().text_color(t.muted).hover((s) => s.text_color(t.accent))
           .on_click((_e, cx) => { cx.stop_propagation(); exec("open", [c.url]); })
-          .child(`${c.url.split("/")[4]} #${pr.number}`)))
-        .when(!pr, (el) => el.child(div().min_w(0).truncate().child("No PR yet")))
+          .child(`${c.url.split("/")[4]} #${pr.number}`))
         .child(div().flex_1())
         .when(Boolean(c.reason), (el) => el.child(chip(c.reason, t.blocked)))
         .when(Boolean(checks), (el) => el.child(chip(checks[0], checks[1])))
         .when(threads > 0, (el) => el.child(chip(`${threads} open`, t.blocked)))
         .when(Boolean(decision), (el) => el.child(chip(decision[0], decision[1])))
         .when(Boolean(state), (el) => el.child(chip(state[0], state[1])))
-        .when(hovered && Boolean(pr) && !done && reviewAvailable(), (el) => el.child(action("review", "Review", "Open in PR review", () => review(c.url))))
-        .when(hovered && Boolean(pr), (el) => el.child(action("hide", "×", "Hide this PR from the board", () => hide(space.id, c.url)))))
-      .child(div().min_w(0).truncate().text_size(12.5).text_color(done ? t.dim : t.foreground).child(pr?.title ?? agentName(agent)))
-      .when(Boolean(agent), (el) => el.child(h_flex().gap(6).items_center().text_size(11).text_color(t.dim)
-        .when(Boolean(pic), (el) => el.child(pic))
-        .when(Boolean(pr), (el) => el.child(div().min_w(0).max_w(110).truncate().text_color(t.muted).child(agentName(agent))))
-        .when(Boolean(agent.branch), (el) => el
-          .child(svg(`${ASSET}/git-branch.svg`).size(10).flex_none())
-          .child(div().min_w(0).flex_1().truncate().child(agent.branch)))
-        .when(!agent.branch, (el) => el.child(div().flex_1()))
-        .child(this.status(t, agent.status))))
-      .when(sends.length > 0, (el) => el.child(h_flex().pt(3).gap(6).flex_wrap().children(sends.map(button))));
+        .when(hovered && !done && reviewAvailable(), (el) => el.child(action("review", "Review", "Open in PR review", () => review(c.url))))
+        .when(hovered, (el) => el.child(action("hide", "×", "Hide this PR from the board", () => hide(space.id, c.url)))))
+      .child(div().min_w(0).truncate().text_size(12.5).text_color(done ? t.dim : t.foreground).child(pr.title))
+      .when(Boolean(pr.headRefName), (el) => el.child(branchLine(pr.headRefName)))
+      .when(c.agents.length > 0, (el) => el.child(v_flex().pt(1).gap(1).children(c.agents.map(agentRow)))));
   }
 
   // answer: the Answer dialog for the most urgent agent that asks something (the shown space first).

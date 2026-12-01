@@ -45,42 +45,49 @@ export function nextBadge(prev, needs) {
   return { value, set: prev === undefined || prev !== value };
 }
 
-// One space's cards. A PR's agent is the pane on its branch (same repo); a pane that printed a link
-// isn't its agent (an orchestrator prints every PR's link). Agents without a PR become a card when
-// they ask something or work on a branch; other agents are `others`. A plain shell is never a card of
-// its own: it only links its branch's PR.
-//   space:    { id }
+const URGENCY = { blocked: 4, working: 3, done: 2, idle: 1 };
+// The agent a card goes by: the one that asks, else one that works, else the first.
+export const leadOf = (agents) => [...agents].sort((x, y) => (URGENCY[y.status] ?? 0) - (URGENCY[x.status] ?? 0))[0] ?? null;
+
+// One space's cards. A PR's agents are the panes on its branch (same repo), all of them; a pane that
+// printed a link isn't one (an orchestrator prints every PR's link). Agents without a PR become a card
+// when they ask something or work on a branch; other agents are `others`. A plain shell is never a
+// card of its own: it only links its branch's PR.
 //   agents:   panes of this space: { pane, terminal, status, branch, cwd, ... }
 //   prs:      [{ url, pr, by }] visible PRs of this space (pr non-null)
 //   branchPr: { "cwd\nbranch": url | null }
+// A card: { id, url, pr, agents, agent (the lead), by, column, reason }.
 export function cardsOf({ agents, prs, branchPr, now = Date.now() }) {
-  const agentOf = new Map();
+  const agentsOf = new Map();
   const linked = new Set();
   for (const a of agents) {
     const url = workBranch(a.branch) ? branchPr[`${a.cwd}\n${a.branch}`] : null;
-    if (url && !agentOf.has(url)) { agentOf.set(url, a); linked.add(a.pane); }
+    if (!url) continue;
+    agentsOf.set(url, [...(agentsOf.get(url) ?? []), a]);
+    linked.add(a.pane);
   }
   const cards = [];
   let older = 0;
   for (const { url, pr, by } of prs) {
-    const agent = agentOf.get(url) ?? null;
+    const own = (agentsOf.get(url) ?? []).filter((a) => a.status);
+    const agent = leadOf(own) ?? agentsOf.get(url)?.[0] ?? null;
     const { column, reason } = columnOf({ pr, agent });
     if (column === "done" && now - Date.parse(pr.mergedAt ?? pr.closedAt ?? 0) > DAY) {
-      // Its card is gone; its agent, if still around, stays visible as an agent.
+      // Its card is gone; its agents, if still around, stay visible as agents.
       older++;
-      if (agent) linked.delete(agent.pane);
+      for (const a of agentsOf.get(url) ?? []) linked.delete(a.pane);
       continue;
     }
-    cards.push({ id: url, url, pr, agent, by, column, reason });
+    cards.push({ id: url, url, pr, agents: own, agent, by, column, reason });
   }
   const others = [];
-  const finished = new Set([...agentOf].filter(([url]) => !cards.some((c) => c.id === url)).map(([, a]) => a.pane));
+  const finished = new Set([...agentsOf].filter(([url]) => !cards.some((c) => c.id === url)).flatMap(([, list]) => list.map((a) => a.pane)));
   for (const a of agents) {
     if (linked.has(a.pane)) continue;
     if (!a.status) continue;
     if (a.status === "blocked" || (workBranch(a.branch) && !finished.has(a.pane))) {
       const { column, reason } = columnOf({ pr: null, agent: a });
-      cards.push({ id: `pane:${a.pane}`, url: null, pr: null, agent: a, column, reason });
+      cards.push({ id: `pane:${a.pane}`, url: null, pr: null, agents: [a], agent: a, column, reason });
     } else others.push(a);
   }
   // Newest first within a column; cards without a PR by pane order.

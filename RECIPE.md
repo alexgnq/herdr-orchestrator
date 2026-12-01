@@ -25,14 +25,18 @@ Left to right, the same as Herdr's `main` layout with a third column:
   state, "N sessions" for all, ↻, a "Terminals" button), a row of five column
   titles with counts (Needs you in the blocked color when not empty), then one lane per space: the
   same group header, and five equal columns of cards under it.
-- **A card** (surface, 1 px border, 8 px radius; the border is the blocked color in Needs you, the
-  accent when its agent has the keyboard):
-  - top line, 11 px dim: `repo #number` (or "No PR yet"), then the reason ("CI failed", "Asks
+- **A card** is a PR or a session. A PR card is filled (surface); a session card (an agent without a
+  PR) has the panel's own color, its agent's icon (15 px) and name as the title, "Session · no PR
+  yet" and its branch under it. Both: 1 px border, 8 px radius, the blocked color in Needs you; a
+  session card's border is the accent when its agent has the keyboard. A PR card:
+  - top line, 11 px dim: a pull-request mark (12 px, ansi2 open, dim draft, ansi5 merged, ansi1
+    closed), `repo #number`, then the reason ("CI failed", "Asks
     you") in the blocked color, CI (✓ ansi2, ✗ ansi1, ● ansi3), "N open" review threads in the
     blocked color, Approved (ansi2) or Changes (ansi1), Draft, Merged (ansi5) or Closed;
   - the PR title at 12.5 px (dim once merged or closed), or the agent's name;
-  - its agent, when one works on the PR's branch: program icon, name, branch icon and branch, status
-    (spinner working, filled dot blocked or done, ring idle).
+  - its branch, then a 22 px row per agent on that branch (program icon, name, status: spinner
+    working, filled dot blocked or done, ring idle); a click on a row goes to that agent. The card's
+    column follows its most urgent agent.
 - Under a space's cards, dim notes: PRs merged or closed before today, hidden PRs ("N hidden ·
   show"), and for a space on another machine that its PRs aren't looked up.
 
