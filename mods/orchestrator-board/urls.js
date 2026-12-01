@@ -1,10 +1,21 @@
-// GitHub PR urls in terminal text. Agents' TUIs wrap long lines themselves: a url that runs
-// to the end of a full-width line continues at the start of the next.
-const PR_RE = /https:\/\/github\.com\/([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+)\/pull\/(\d+)/g;
-const BOX = /[│┃║╎╏▏▕]/g;
+// GitHub pull requests in terminal text: full links, and the short references agents write
+// ("billing-api#467", "octo/tools#12"). Pure (no Herdr calls), so tests run it under plain node.
+// A short reference may be an issue or a word that only looks like a repo: the board asks GitHub
+// about every one and keeps only real PRs.
 
-export function prUrls(text) {
-  const lines = text.split("\n").map((l) => l.replace(BOX, " ").trimEnd());
+const PR_URL = /https:\/\/github\.com\/([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+)\/pull\/(\d+)/g;
+const OWNER_REF = /(?<![\w./-])([A-Za-z0-9][A-Za-z0-9-]*)\/([A-Za-z0-9][A-Za-z0-9_.-]*)#(\d+)\b/g;
+const REPO_REF = /(?<![\w./#-])([A-Za-z0-9][A-Za-z0-9_.-]*[A-Za-z0-9])#(\d+)\b/g;
+const BOX = /[│┃║╎╏▏▕]/g;
+// Words that come before a number but are no repo.
+const NOT_REPOS = new Set(["pr", "prs", "pull", "issue", "issues", "ticket", "item", "step", "round", "no", "nr", "number", "line", "page", "id", "run", "job", "build", "commit", "version", "v"]);
+
+const url = (owner, name, n) => `https://github.com/${owner}/${name}/pull/${Number(n)}`;
+
+// Agents' TUIs wrap long lines themselves: a link that runs to the end of a full-width line
+// continues at the start of the next.
+function unwrap(text) {
+  const lines = String(text ?? "").split("\n").map((l) => l.replace(BOX, " ").trimEnd());
   const width = Math.max(0, ...lines.map((l) => l.length));
   const joined = [];
   let acc = "";
@@ -13,7 +24,27 @@ export function prUrls(text) {
     if (!(l.length >= width - 2 && /https?:\/\/\S*$/.test(l))) { joined.push(acc); acc = ""; }
   }
   if (acc) joined.push(acc);
+  return joined.join("\n");
+}
+
+// Full PR links only.
+export function prUrls(text) {
   const found = new Set();
-  for (const m of joined.join("\n").matchAll(PR_RE)) found.add(`https://github.com/${m[1]}/${m[2]}/pull/${Number(m[3])}`);
+  for (const m of unwrap(text).matchAll(PR_URL)) found.add(url(m[1], m[2], m[3]));
+  return [...found];
+}
+
+// Full links, "owner/repo#n", and "repo#n" for each of `owners` (the owners of the repos the space
+// works in). Candidates, to check with GitHub.
+export function prRefs(text, owners = []) {
+  const flat = unwrap(text);
+  const found = new Set(prUrls(flat));
+  const withoutLinks = flat.replace(/https?:\/\/\S+/g, " ");
+  for (const m of withoutLinks.matchAll(OWNER_REF)) found.add(url(m[1], m[2], m[3]));
+  const withoutOwned = withoutLinks.replace(OWNER_REF, " ");
+  for (const m of withoutOwned.matchAll(REPO_REF)) {
+    if (NOT_REPOS.has(m[1].toLowerCase()) || /^\d+$/.test(m[1])) continue;
+    for (const owner of owners) found.add(url(owner, m[1], m[2]));
+  }
   return [...found];
 }

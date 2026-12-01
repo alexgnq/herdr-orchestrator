@@ -47,8 +47,9 @@ Left to right, the same as Herdr's `main` layout with a third column:
     ("Needs approval", dim) or `CHANGES_REQUESTED`, or its agent `working`.
   - Ready: PR open, CI green or none, nothing unresolved, approved or no approval required.
   - Merged: merged or closed today; older ones fold into the note.
-- **Which PRs** belong to a space: every `github.com/<owner>/<repo>/pull/<n>` link any of its
-  terminals printed (and every helper terminal they started, live or finished), plus the newest PR
+- **Which PRs** belong to a space: every `github.com/<owner>/<repo>/pull/<n>` link, `owner/repo#n`
+  and `repo#n` (for the owners of the space's agents' repos; not after words like PR, issue, step)
+  any of its terminals printed (and every helper terminal they started, live or finished), plus the newest PR
   of each pane's branch. Not every PR you authored: a session is what its terminals produced. A PR's
   agent is the pane on its branch, never the pane that printed the link, so an orchestrator printing
   every READY link doesn't take over its implementers' cards.
@@ -118,6 +119,14 @@ Left to right, the same as Herdr's `main` layout with a third column:
   in the engine and its file, not in `localStorage`.
 - `<mod>.<command>` reaches every shown copy: with both views shown, both get `kanban`. The engine acts
   on the first one in 300 ms.
+- `hc read --json` says how much it got: `"how": "stitched"` is the whole history, `"screen"` only
+  the screen. Claude Code is always screen-only (its history can't be read back), and so is any agent
+  while it's blocked; peek at screen-only agents once a minute while they work, and don't count a
+  blocked read as screen-only.
+- The turn|status each terminal was read at carries a version: raise it when reading learns to find
+  more, or terminals read before the change are never read again until their turn moves.
+- Agents write PRs as short references ("billing-api#467") as often as links. A wrong guess (an
+  issue, a word) is remembered as rejected for a week, so it isn't asked about every read.
 - Agents' TUIs wrap long lines themselves (Claude Code, Copilot): a link that runs to the end of a
   full-width line continues at the start of the next. `hc read` already joins lines the terminal
   wrapped.

@@ -17,7 +17,7 @@
 
 import { spaces, panes, terminals, exec, hc, appHome, window, setShared, notify, setBadge, layout, run } from "herdr";
 import * as fs from "fs/promises";
-import { prUrls } from "./urls.js";
+import { prRefs } from "./urls.js";
 import { API, buildQuery, readResult, parseRemote } from "./github.js";
 import { cardsOf, workBranch, pending, nextBadge } from "./model.js";
 
@@ -26,6 +26,11 @@ const SETTLED_MS = 300000;
 const BUSY_STALE_MS = 120000;
 const TOKEN_RETRY_MS = 300000;
 const KEEP_MS = 14 * 86400000;
+const REJECTED_MS = 7 * 86400000; // a reference that isn't a PR is not asked about again for a week
+const SCREEN_MS = 60000; // a working agent whose history hc can't read is read this often
+// Part of the turn|status each terminal was last read at: raise it when reading finds more (a new
+// kind of reference), and every terminal is read once more.
+const READ_VERSION = 2;
 const BATCH = 40;
 const REV = "orchestrator-board.rev";
 
@@ -34,11 +39,13 @@ const E = {
   loading: false,
   // Saved: found PRs per space, hidden ones, merged/closed PRs (final), git remotes per folder,
   // the turn|status each terminal was last read at, folded spaces.
-  state: { found: {}, hidden: {}, closed: {}, remotes: {}, sigs: {}, folded: [], scope: "all" },
+  state: { found: {}, hidden: {}, closed: {}, remotes: {}, sigs: {}, folded: [], scope: "all", rejected: {} },
   info: {},       // open PRs this run: url -> pr
   branchPr: {},   // "cwd\nbranch" -> url | null
   token: null,
   tokenFailedAt: 0,
+  screenOnly: new Set(), // terminals hc reads as their screen only (no history): Claude Code
+  lastRead: new Map(),   // terminal -> when it was last read
   busySince: 0,
   nextGithub: 0,
   lastGithub: 0,
@@ -78,6 +85,7 @@ async function save() {
   E.dirty = false;
   const live = new Set(terminals().map((t) => t.address));
   for (const a of Object.keys(E.state.sigs)) if (!live.has(a)) delete E.state.sigs[a];
+  for (const [u, at] of Object.entries(E.state.rejected)) if (Date.now() - at > REJECTED_MS) delete E.state.rejected[u];
   const ids = new Set(spaces().map((s) => s.id));
   for (const [sp, urls] of Object.entries(E.state.found)) {
     if (ids.has(sp) || !Object.values(urls).every((u) => Date.now() - u.at > KEEP_MS)) continue;
@@ -89,6 +97,7 @@ async function save() {
 }
 
 function remember(space, url, by) {
+  if (E.state.rejected[url]) return false;
   const s = (E.state.found[space] ??= {});
   if (s[url]) return false;
   s[url] = { by, at: Date.now() };
@@ -96,10 +105,23 @@ function remember(space, url, by) {
   return true;
 }
 
-// A link GitHub says has no PR (a misread link, a made-up one in a test): forget it everywhere.
+// A link or reference GitHub has no PR for (an issue, a word that looked like a repo, a made-up link
+// in a test): forget it everywhere, and don't ask about it again for a while.
 function forget(url) {
-  for (const urls of Object.values(E.state.found)) if (urls[url]) { delete urls[url]; E.dirty = true; }
+  for (const urls of Object.values(E.state.found)) if (urls[url]) delete urls[url];
+  E.state.rejected[url] = Date.now();
+  E.dirty = true;
   delete E.info[url];
+}
+
+// The owners of the repos a space's agents work in: "repo#12" means one of their repos.
+function ownersOf(space, agents) {
+  const owners = new Set();
+  for (const p of agents.get(space) ?? []) {
+    const repo = p.cwd ? E.state.remotes[p.cwd] : null;
+    if (repo) owners.add(repo.split("/")[0]);
+  }
+  return [...owners];
 }
 
 // Agent panes and panes on a work branch, per space id.
@@ -127,7 +149,7 @@ function terminalsBySpace(local) {
   // Looking at a finished agent turns done into idle: that's no reason to read it again.
   const word = (s) => (s === "done" ? "idle" : s ?? "");
   return list.filter((t) => owner.has(t.address))
-    .map((t) => ({ address: t.address, space: owner.get(t.address), status: t.status, sig: `${t.turn ?? 0}|${t.state === "finished" ? "finished" : word(t.status)}` }));
+    .map((t) => ({ address: t.address, space: owner.get(t.address), status: t.status, sig: `${READ_VERSION}|${t.turn ?? 0}|${t.state === "finished" ? "finished" : word(t.status)}` }));
 }
 
 // Every space's cards (model.js) from what Herdr and GitHub know now.
@@ -284,31 +306,43 @@ export function tick(cx, force = false) {
   const all = spaces();
   const local = new Set(all.filter((s) => !s.machine).map((s) => s.id));
   const agents = agentsBySpace(all);
-  const reads = terminalsBySpace(local).filter((t) => E.state.sigs[t.address] !== t.sig && t.status !== "working");
+  // Read a terminal when its turn ended or its status changed, and an agent whose history can't be
+  // read (only its screen) once a minute while it works, so its links don't scroll away first.
+  const terms = terminalsBySpace(local);
+  const ended = terms.filter((t) => E.state.sigs[t.address] !== t.sig && t.status !== "working");
+  const peeks = terms.filter((t) => t.status === "working" && E.screenOnly.has(t.address) && now - (E.lastRead.get(t.address) ?? 0) >= SCREEN_MS);
+  const reads = [...ended, ...peeks];
   const cwds = [...new Set(all.filter((s) => local.has(s.id)).flatMap((s) => agents.get(s.id))
-    .filter((p) => p.cwd && workBranch(p.branch) && !(p.cwd in E.state.remotes)).map((p) => p.cwd))];
+    .filter((p) => p.cwd && !(p.cwd in E.state.remotes)).map((p) => p.cwd))];
   const unknownUrls = followed().filter((u) => infoOf(u) === undefined);
   const unknownBranches = branchItems(all, local, agents).filter((b) => !(b.key in E.branchPr));
   // A turn that ended may have opened a PR or pushed a fix: refresh with the read.
-  const due = force || now >= E.nextGithub || reads.length > 0;
-  if (!due && !cwds.length && !unknownUrls.length && !unknownBranches.length) return;
+  const due = force || now >= E.nextGithub || ended.length > 0;
+  if (!due && !reads.length && !cwds.length && !unknownUrls.length && !unknownBranches.length) return;
   E.busySince = now;
   cx.spawn(async () => {
     try {
-      for (const t of reads) {
-        const first = !(t.address in E.state.sigs);
-        const r = await hc(["read", t.address, "--lines", first ? "100000" : "400"]).catch(() => null);
-        E.stats.processes++;
-        E.stats.reads++;
-        E.state.sigs[t.address] = t.sig;
-        E.dirty = true;
-        if (r?.code === 0) for (const url of prUrls(r.stdout)) remember(t.space, url, t.address);
-      }
+      // Remotes first: they tell which owner a short "repo#12" belongs to.
       for (const cwd of cwds) {
         const r = await exec("git", ["-C", cwd, "remote", "get-url", "origin"], { timeout: 10000 }).catch(() => null);
         E.stats.processes++;
         E.state.remotes[cwd] = r?.code === 0 ? parseRemote(r.stdout) ?? "" : "";
         E.dirty = true;
+      }
+      for (const t of reads) {
+        const first = !(t.address in E.state.sigs);
+        const r = await hc(["read", "--json", t.address, "--lines", first ? "100000" : "400"]).catch(() => null);
+        E.stats.processes++;
+        E.stats.reads++;
+        E.lastRead.set(t.address, Date.now());
+        // A peek while it works leaves the turn's own read for when it ends.
+        if (t.status !== "working") { E.state.sigs[t.address] = t.sig; E.dirty = true; }
+        let out = null;
+        try { out = r?.code === 0 ? JSON.parse(r.stdout) : null; } catch {}
+        if (!out?.text) continue;
+        // hc gives only the screen of a blocked agent too; that says nothing about its history.
+        if (out.how === "screen" && t.status !== "blocked") E.screenOnly.add(t.address);
+        for (const url of prRefs(out.text, ownersOf(t.space, agents))) remember(t.space, url, t.address);
       }
       const items = branchItems(all, local, agents);
       if (due) {

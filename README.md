@@ -65,9 +65,14 @@ A round never types into an agent that shows a dialog; an answer you typed does.
 
 ### How it finds the PRs
 
-- **Links:** it looks for links like `github.com/owner/repo/pull/123` that any terminal in the space
-  printed, for example when an agent says `READY <url>`. It also reads an agent's terminal once
-  more after it exits, so a PR opened just before is kept.
+- **Links and references:** it looks for links like `github.com/owner/repo/pull/123` that any
+  terminal in the space printed, for example when an agent says `READY <url>`, and for the short
+  references agents write, like `billing-api#467` or `octo/tools#12`. A short `repo#123` counts for
+  the owners of the repos the space's agents work in. GitHub confirms each one; an issue or a word
+  that only looks like a repo is dropped. A bare `#467` doesn't count: it doesn't say which repo.
+- **When it reads:** when an agent finishes a turn, changes status or exits. Claude Code keeps no
+  history that can be read back, only its screen, so while one works the board also reads its screen
+  once a minute; otherwise a link could scroll away before the turn ends.
 - **Branches:** it also asks GitHub for the PR of every pane's branch, so give each agent its own
   worktree.
 - **Which agent:** a PR's agent is the pane on its branch, not whoever printed the link. An

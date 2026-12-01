@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { prUrls } from "../mods/orchestrator-board/urls.js";
+import { prUrls, prRefs } from "../mods/orchestrator-board/urls.js";
 import { parsePr, parseRemote, buildQuery, readResult } from "../mods/orchestrator-board/github.js";
 import { columnOf, cardsOf, nextBadge } from "../mods/orchestrator-board/model.js";
 
@@ -122,4 +122,21 @@ test("nextBadge clears what an earlier run left, then sets only on change", () =
   assert.deepEqual(nextBadge(null, 0), { value: null, set: false });
   assert.deepEqual(nextBadge(null, 2), { value: "2", set: true });
   assert.deepEqual(nextBadge("2", 2), { value: "2", set: false });
+});
+
+test("prRefs finds the short references agents write, for the space's owners", () => {
+  const text = "The fix is reviewed in billing-api#467 and release-bot#34. Merge #467 first.\nSee octo/tools#12 and https://github.com/a/b/pull/5.";
+  assert.deepEqual(prRefs(text, ["acme"]).sort(), [
+    "https://github.com/a/b/pull/5",
+    "https://github.com/acme/billing-api/pull/467",
+    "https://github.com/acme/release-bot/pull/34",
+    "https://github.com/octo/tools/pull/12",
+  ]);
+});
+
+test("prRefs skips bare numbers, words that aren't repos, and parts of links", () => {
+  assert.deepEqual(prRefs("PR#12, issue#3, step#2, round#1 and #467", ["acme"]), []);
+  assert.deepEqual(prRefs("see https://github.com/a/b/pull/5#discussion_r1", ["acme"]), ["https://github.com/a/b/pull/5"]);
+  assert.deepEqual(prRefs("billing-api#467", []), []); // no owner known: can't tell whose repo
+  assert.deepEqual(prRefs("tools#9", ["acme", "octo"]).sort(), ["https://github.com/acme/tools/pull/9", "https://github.com/octo/tools/pull/9"]);
 });
