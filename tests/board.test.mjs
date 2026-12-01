@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { prUrls } from "../mods/orchestrator-board/urls.js";
 import { parsePr, parseRemote, buildQuery, readResult } from "../mods/orchestrator-board/github.js";
-import { columnOf, cardsOf } from "../mods/orchestrator-board/model.js";
+import { columnOf, cardsOf, nextBadge } from "../mods/orchestrator-board/model.js";
 
 const pr = (over = {}) => ({
   url: "https://github.com/o/r/pull/1", number: 1, title: "t", state: "OPEN", isDraft: false, reviewDecision: null,
@@ -64,6 +64,9 @@ test("columnOf follows the orchestrator's flow", () => {
   assert.equal(col(pr({ reviewThreads: { nodes: [{ isResolved: false }] } }), null), "review");
   assert.equal(col(pr({ isDraft: true }), null), "review");
   assert.equal(col(pr({ reviewDecision: "CHANGES_REQUESTED" }), null), "review");
+  assert.equal(col(pr({ reviewDecision: "REVIEW_REQUIRED" }), null), "review");
+  assert.equal(col(pr({ reviewDecision: "APPROVED" }), null), "ready");
+  assert.equal(col(pr({ isDraft: true, ...checks("FAILURE") }), null), "review");
   assert.equal(col(pr(), null), "ready");
   assert.equal(col(pr(checks(null)), null), "ready");
   assert.equal(col(pr({ state: "MERGED" }), { status: "working" }), "done");
@@ -103,4 +106,11 @@ test("a blocked agent is a card even on main", () => {
   const { cards } = cardsOf({ agents: [{ pane: "p1", status: "blocked", branch: "main", cwd: "/r" }], prs: [], branchPr: {} });
   assert.equal(cards[0].column, "needs");
   assert.equal(cards[0].reason, "Asks you");
+});
+
+test("nextBadge clears what an earlier run left, then sets only on change", () => {
+  assert.deepEqual(nextBadge(undefined, 0), { value: null, set: true });
+  assert.deepEqual(nextBadge(null, 0), { value: null, set: false });
+  assert.deepEqual(nextBadge(null, 2), { value: "2", set: true });
+  assert.deepEqual(nextBadge("2", 2), { value: "2", set: false });
 });

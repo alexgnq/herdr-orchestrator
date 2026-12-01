@@ -11,9 +11,9 @@ first commit to merge. Cards move by themselves; you never drag one.
 | Column | A card is here when |
 |---|---|
 | **Building** | an agent works on a branch that has no PR yet |
-| **Needs you** | its agent asks you something, or CI failed and no agent is fixing it |
-| **In review** | the PR is a draft, CI runs, review threads are open, changes were requested, or its agent is working on it |
-| **Ready** | CI is green, nothing is unresolved: your call to merge |
+| **Needs you** | its agent asks you something, or CI failed (not on a draft) and no agent is fixing it |
+| **In review** | the PR is a draft, CI runs, review threads are open, it waits for approval or changes were requested, or its agent is working on it |
+| **Ready** | CI is green, nothing is unresolved, and it's approved (or needs no approval): it can be merged |
 | **Merged** | merged or closed today |
 
 ## Install
@@ -49,7 +49,8 @@ To use a `gh` account other than the active one, create `~/.config/herdr-app/orc
 ### How it finds the PRs
 
 - **Links:** it looks for links like `github.com/owner/repo/pull/123` that any terminal in the space
-  printed, for example when an agent says `READY <url>`.
+  printed, for example when an agent says `READY <url>`. It also reads an agent's terminal once
+  more after it exits, so a PR opened just before is kept.
 - **Branches:** it also asks GitHub for the PR of every pane's branch, so give each agent its own
   worktree.
 - **Which agent:** a PR's agent is the pane on its branch, not whoever printed the link. An
@@ -61,10 +62,11 @@ The board polls nothing it doesn't have to:
 
 - **Terminals:** it reads a terminal only when its agent finishes a turn or changes status, which is
   when a new link can appear.
-- **GitHub:** one request covers every PR and branch. It refreshes every 30 seconds while CI runs or
-  an agent works on a PR, every 5 minutes once things settle, and not at all with no open PR or
-  while the window is hidden.
-- **Merged and closed PRs:** saved and never asked about again.
+- **GitHub:** one request covers every PR and branch. It refreshes every 30 seconds while CI runs
+  or an agent works on a PR, every 5 minutes once things settle, and not at all with nothing open
+  or while the window is hidden. ↻ refreshes now.
+- **Merged and closed PRs:** saved and never asked about again. A link to a PR that doesn't exist is
+  dropped.
 - **Token:** read from `gh` once and kept in memory only. It's never written anywhere.
 
 Hover ↻ to see how many processes and requests it has used since it started.
@@ -72,7 +74,8 @@ Hover ↻ to see how many processes and requests it has used since it started.
 ## Limits
 
 - GitHub only, for spaces on this computer. Spaces on other machines show their agents, not their PRs.
-- A PR that no terminal printed and that isn't on a pane's branch doesn't show.
+- A PR shows only when a terminal in the space printed its link or a pane is on its branch. PRs you
+  made outside Herdr, or in a terminal closed before the board saw it, don't show.
 - The board only reads. It never comments on, merges or changes a PR.
 
 ## Develop

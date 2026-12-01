@@ -38,17 +38,18 @@ Left to right, the same as Herdr's `main` layout with a third column:
 ## How it behaves
 
 - **Columns** (`model.js` `columnOf`):
-  - Needs you: the agent is `blocked` ("Asks you"), or CI failed and no agent is working on it
-    ("CI failed").
+  - Needs you: the agent is `blocked` ("Asks you"), or CI failed on a PR that isn't a draft and no
+    agent is working on it ("CI failed").
   - Building: an agent on a work branch (not main, master, trunk, develop) without a PR.
-  - In review: PR open, and a draft, CI running, unresolved review threads, changes requested, or
-    its agent `working`.
-  - Ready: PR open, CI green or none, nothing unresolved.
+  - In review: PR open, and a draft, CI running, unresolved review threads, `REVIEW_REQUIRED`
+    ("Needs approval", dim) or `CHANGES_REQUESTED`, or its agent `working`.
+  - Ready: PR open, CI green or none, nothing unresolved, approved or no approval required.
   - Merged: merged or closed today; older ones fold into the note.
 - **Which PRs** belong to a space: every `github.com/<owner>/<repo>/pull/<n>` link any of its
-  terminals printed (and every helper terminal they started), plus the newest PR of each pane's
-  branch. A PR's agent is the pane on its branch, never the pane that printed the link, so an
-  orchestrator printing every READY link doesn't take over its implementers' cards.
+  terminals printed (and every helper terminal they started, live or finished), plus the newest PR
+  of each pane's branch. Not every PR you authored: a session is what its terminals produced. A PR's
+  agent is the pane on its branch, never the pane that printed the link, so an orchestrator printing
+  every READY link doesn't take over its implementers' cards.
 - **Clicks**: a card focuses its agent (switching space, and back to the terminals from the
   kanban); without an agent it opens the PR. `repo #n` opens the PR. On hover, × hides a PR from
   that space, and Review hands it to Corgi's PR review when the layout has a `pr-review` block.
@@ -60,9 +61,10 @@ Left to right, the same as Herdr's `main` layout with a third column:
   already notifies when an agent asks, so the board doesn't. The Dock badge counts cards in Needs you.
 - **What it costs**: a terminal is read (`hc read`) only when its turn or status changed and it
   isn't working: the whole history the first time, the last 400 lines after. GitHub is one GraphQL
-  request with an alias per PR and branch, every 30 s while CI runs or an agent works on a PR, every
-  5 min otherwise, never with no open PR, and never while the window is hidden. Merged and closed
-  PRs are saved and not asked again. The token comes from `gh auth token` once and stays in memory.
+  request with an alias per PR and branch, every 30 s while CI runs or an agent works on a PR,
+  every 5 min otherwise, never with nothing open, never while the window is hidden. Merged and closed PRs are saved and
+  not asked again; a link GitHub has no PR for is dropped. `git remote get-url origin` runs once per
+  work-branch folder. The token comes from `gh auth token` once and stays in memory.
   ↻'s tooltip counts processes, requests and reads since start.
 
 ## Built from
@@ -100,7 +102,9 @@ Left to right, the same as Herdr's `main` layout with a third column:
   doesn't pick the identity.
 - Only GitHub: GitLab and other hosts' links are ignored. PRs are found for spaces on this computer
   only; remote spaces show their agents.
-- A PR nobody printed and that isn't on a pane's branch doesn't show.
+- Someone else's PR shows only when a terminal printed its link or a pane is on its branch.
+- GitHub's search `checks:failure` also matches PRs whose older runs failed; the board goes by the
+  latest commit's status (`statusCheckRollup`).
 - Review needs Corgi's `pr-review` (github.com/saefty/herdr-corgi) as a block in the layout.
 
 ## Done when
@@ -113,3 +117,5 @@ Left to right, the same as Herdr's `main` layout with a third column:
 - `cmd-k` swaps terminals and kanban; clicking a card focuses its agent and shows the terminals.
 - With no agent working and CI settled, ↻'s tooltip shows no new processes and one request per
   five minutes.
+- An agent that prints a PR link and exits leaves that PR on its space's board.
+- Restarting the board with nothing in Needs you clears the Dock badge.

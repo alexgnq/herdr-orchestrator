@@ -2,19 +2,24 @@
 // scope is shared between copies, so there is one engine. Each copy's timer calls tick(); the
 // engine does work only when something changed, and bumps a shared key so every copy redraws.
 //
+// A space's PRs are the ones its terminals produced: links any of its terminals printed (an agent's
+// READY <url>), live or finished, and the PR of each pane's branch.
+//
 // Cheap by design:
 //   - a terminal is read (`hc read`) only when its turn or status changed and it isn't working,
-//     which is when an agent has printed a READY link; never on a timer
-//   - GitHub is one HTTPS request for every PR and branch (GraphQL, an alias each), every 30 s while
-//     CI runs or an agent works on a PR, every 5 min when all is settled, never with no open PR
-//   - merged and closed PRs are stored and never asked for again
-//   - the token is read once from `gh` and kept in memory only
+//     which is when an agent has printed a link, and once more when it has finished; never on a timer
+//   - GitHub is one HTTPS request for everything (GraphQL, an alias per PR and branch),
+//     every 30 s while CI runs or an agent works on a PR, every 5 min otherwise, never with nothing
+//     open and never while the window is hidden
+//   - merged and closed PRs are stored and never asked for again; links to PRs that don't exist
+//     are dropped
+//   - `git remote` runs once per work-branch folder, `gh auth token` once; the token stays in memory
 
 import { spaces, panes, terminals, exec, hc, appHome, window, setShared, notify, setBadge, layout, run } from "herdr";
 import * as fs from "fs/promises";
 import { prUrls } from "./urls.js";
 import { API, buildQuery, readResult, parseRemote } from "./github.js";
-import { cardsOf, workBranch, pending } from "./model.js";
+import { cardsOf, workBranch, pending, nextBadge } from "./model.js";
 
 const ACTIVE_MS = 30000;
 const SETTLED_MS = 300000;
@@ -30,16 +35,16 @@ const E = {
   // Saved: found PRs per space, hidden ones, merged/closed PRs (final), git remotes per folder,
   // the turn|status each terminal was last read at, folded spaces.
   state: { found: {}, hidden: {}, closed: {}, remotes: {}, sigs: {}, folded: [] },
-  info: {},      // open PRs this run: url -> pr, or null when GitHub has none
-  branchPr: {},  // "cwd\nbranch" -> url | null
+  info: {},       // open PRs this run: url -> pr
+  branchPr: {},   // "cwd\nbranch" -> url | null
   token: null,
   tokenFailedAt: 0,
   busySince: 0,
   nextGithub: 0,
   lastGithub: 0,
   error: null,
-  cols: null,    // card id -> column, to notify on moves
-  badge: null,
+  cols: null,      // card id -> column, to notify on moves
+  badge: undefined, // unknown until the first count: an earlier run may have left one
   rev: 0,
   dirty: false,
   lastToggle: 0,
@@ -91,8 +96,14 @@ function remember(space, url, by) {
   return true;
 }
 
+// A link GitHub says has no PR (a misread link, a made-up one in a test): forget it everywhere.
+function forget(url) {
+  for (const urls of Object.values(E.state.found)) if (urls[url]) { delete urls[url]; E.dirty = true; }
+  delete E.info[url];
+}
+
 // Agent panes and panes on a work branch, per space id.
-export function agentsBySpace(all = spaces()) {
+function agentsBySpace(all = spaces()) {
   const spaceOf = new Map();
   for (const s of all) for (const tab of s.tabs) spaceOf.set(tab.id, s.id);
   const out = new Map(all.map((s) => [s.id, []]));
@@ -103,9 +114,10 @@ export function agentsBySpace(all = spaces()) {
   return out;
 }
 
-// Local terminals and their space: the ones Herdr labelled, and every helper they started.
+// Local terminals and their space: the ones Herdr labelled, and every helper they started. Finished
+// ones too: an agent that opened a PR and exited is read once more before it's gone.
 function terminalsBySpace(local) {
-  const list = terminals().filter((t) => t.state === "live" && !String(t.address).includes("/"));
+  const list = terminals().filter((t) => ["live", "finished"].includes(t.state) && !String(t.address).includes("/"));
   const owner = new Map();
   for (const t of list) if (local.has(t.labels?.["herdr.space"])) owner.set(t.address, t.labels["herdr.space"]);
   for (let grew = true; grew;) {
@@ -115,7 +127,7 @@ function terminalsBySpace(local) {
   // Looking at a finished agent turns done into idle: that's no reason to read it again.
   const word = (s) => (s === "done" ? "idle" : s ?? "");
   return list.filter((t) => owner.has(t.address))
-    .map((t) => ({ address: t.address, space: owner.get(t.address), status: t.status, sig: `${t.turn ?? 0}|${word(t.status)}` }));
+    .map((t) => ({ address: t.address, space: owner.get(t.address), status: t.status, sig: `${t.turn ?? 0}|${t.state === "finished" ? "finished" : word(t.status)}` }));
 }
 
 // Every space's cards (model.js) from what Herdr and GitHub know now.
@@ -146,11 +158,11 @@ async function token() {
   return E.token;
 }
 
-// Asks GitHub about urls and branches; returns whether anything new was found.
+// Asks GitHub about urls and branches, one request per batch.
 async function ask(urls, branches) {
+  if (!urls.length && !branches.length) return;
   const t = await token();
-  if (!t) return false;
-  let added = false;
+  if (!t) return;
   for (let i = 0; i < Math.max(urls.length, branches.length); i += BATCH) {
     const u = urls.slice(i, i + BATCH), b = branches.slice(i, i + BATCH);
     const q = buildQuery(u, b);
@@ -166,28 +178,27 @@ async function ask(urls, branches) {
       json = await res.json();
     } catch (e) {
       E.error = `GitHub unreachable: ${String(e?.message ?? e).slice(0, 120)}`;
-      return added;
+      return;
     }
-    if (res.status === 401) { E.token = null; E.error = "GitHub refused the token. Run: gh auth login"; return added; }
-    if (!json?.data) { E.error = String(json?.message ?? json?.errors?.[0]?.message ?? `GitHub answered ${res.status}`).slice(0, 160); return added; }
+    if (res.status === 401) { E.token = null; E.error = "GitHub refused the token. Run: gh auth login"; return; }
+    if (!json?.data) { E.error = String(json?.message ?? json?.errors?.[0]?.message ?? `GitHub answered ${res.status}`).slice(0, 160); return; }
     E.error = null;
-    const { info, branchPr } = readResult(json, u, b);
-    for (const [url, pr] of Object.entries(info)) {
-      if (pr && pr.state !== "OPEN") { E.state.closed[url] = pr; delete E.info[url]; E.dirty = true; }
+    const r = readResult(json, u, b);
+    for (const [url, pr] of Object.entries(r.info)) {
+      if (!pr) forget(url);
+      else if (pr.state !== "OPEN") { E.state.closed[url] = pr; delete E.info[url]; E.dirty = true; }
       else E.info[url] = pr;
     }
     for (const item of b) {
-      E.branchPr[item.key] = branchPr[item.key];
-      if (branchPr[item.key]) added = remember(item.space, branchPr[item.key], item.terminal) || added;
+      E.branchPr[item.key] = r.branchPr[item.key];
+      if (r.branchPr[item.key]) remember(item.space, r.branchPr[item.key], item.terminal);
     }
   }
   E.lastGithub = Date.now();
-  return added;
 }
 
 // Work-branch panes on GitHub, as branch lookups.
-function branchItems(all, local) {
-  const agents = agentsBySpace(all);
+function branchItems(all, local, agents) {
   const out = [];
   for (const s of all) {
     if (!local.has(s.id)) continue;
@@ -206,11 +217,10 @@ function followed() {
 // Notifications for cards that move to Ready or fail CI (Herdr itself tells you when an agent asks),
 // and the Dock badge: how many cards need you.
 function evaluate() {
-  const all = board();
   const cols = {};
   let needs = 0;
   const kanban = kanbanTarget();
-  for (const { cards } of all) for (const c of cards) {
+  for (const { cards } of board()) for (const c of cards) {
     cols[c.id] = c.column;
     if (c.column === "needs") needs++;
     const before = E.cols?.[c.id];
@@ -221,8 +231,9 @@ function evaluate() {
     else if (c.column === "needs" && c.reason === "CI failed") notify({ title: `CI failed: ${name}`, body: c.pr.title, level: "error", action });
   }
   E.cols = cols;
-  const badge = needs ? String(needs) : null;
-  if (badge !== E.badge) { E.badge = badge; setBadge(badge); }
+  const badge = nextBadge(E.badge, needs);
+  if (badge.set) setBadge(badge.value);
+  E.badge = badge.value;
 }
 
 export function tick(cx, force = false) {
@@ -232,6 +243,7 @@ export function tick(cx, force = false) {
     cx.spawn(async () => {
       await load();
       E.loaded = true;
+      evaluate();
       bump();
     });
     return;
@@ -241,15 +253,15 @@ export function tick(cx, force = false) {
   const now = Date.now();
   const all = spaces();
   const local = new Set(all.filter((s) => !s.machine).map((s) => s.id));
-  const reads = terminalsBySpace(local).filter((t) => E.state.sigs[t.address] !== t.sig && t.status !== "working");
   const agents = agentsBySpace(all);
+  const reads = terminalsBySpace(local).filter((t) => E.state.sigs[t.address] !== t.sig && t.status !== "working");
   const cwds = [...new Set(all.filter((s) => local.has(s.id)).flatMap((s) => agents.get(s.id))
     .filter((p) => p.cwd && workBranch(p.branch) && !(p.cwd in E.state.remotes)).map((p) => p.cwd))];
   const unknownUrls = followed().filter((u) => infoOf(u) === undefined);
-  const unknownBranches = branchItems(all, local).filter((b) => !(b.key in E.branchPr));
-  // A turn that ended may have pushed a fix: refresh with the read.
+  const unknownBranches = branchItems(all, local, agents).filter((b) => !(b.key in E.branchPr));
+  // A turn that ended may have opened a PR or pushed a fix: refresh with the read.
   const due = force || now >= E.nextGithub || reads.length > 0;
-  if (!reads.length && !cwds.length && !unknownUrls.length && !unknownBranches.length && !(force || (due && Number.isFinite(E.nextGithub)))) return;
+  if (!due && !cwds.length && !unknownUrls.length && !unknownBranches.length) return;
   E.busySince = now;
   cx.spawn(async () => {
     try {
@@ -268,18 +280,16 @@ export function tick(cx, force = false) {
         E.state.remotes[cwd] = r?.code === 0 ? parseRemote(r.stdout) ?? "" : "";
         E.dirty = true;
       }
-      const items = branchItems(all, local);
+      const items = branchItems(all, local, agents);
       if (due) {
-        const urls = followed().filter((u) => !E.state.closed[u] && E.info[u] !== null);
-        if (urls.length || items.length) await ask(urls, items);
+        await ask(followed().filter((u) => !E.state.closed[u]), items);
         const open = followed().map(infoOf).filter((p) => p?.state === "OPEN");
-        const active = open.some(pending) || items.some((b) => b.space && agents.get(b.space)?.some((p) => p.terminal === b.terminal && p.status === "working"));
-        E.nextGithub = Date.now() + (active ? ACTIVE_MS : open.length || items.length ? SETTLED_MS : Infinity);
+        const working = new Set([...agents.values()].flat().filter((p) => p.status === "working").map((p) => p.terminal));
+        const active = open.some(pending) || items.some((b) => working.has(b.terminal) && E.branchPr[b.key]);
+        // Nothing open and no branch to watch: wait for a terminal to print a link.
+        E.nextGithub = active ? Date.now() + ACTIVE_MS : open.length || items.length ? Date.now() + SETTLED_MS : Infinity;
       } else {
-        const urls = followed().filter((u) => infoOf(u) === undefined);
-        const branches = items.filter((b) => !(b.key in E.branchPr));
-        if (urls.length || branches.length) await ask(urls, branches);
-        if (!Number.isFinite(E.nextGithub) && followed().some((u) => infoOf(u)?.state === "OPEN")) E.nextGithub = Date.now() + ACTIVE_MS;
+        await ask(followed().filter((u) => infoOf(u) === undefined), items.filter((b) => !(b.key in E.branchPr)));
       }
       await save();
       evaluate();
@@ -346,6 +356,7 @@ export function hide(space, url) {
   (E.state.hidden[space] ??= {})[url] = true;
   E.dirty = true;
   save();
+  evaluate();
   bump();
 }
 

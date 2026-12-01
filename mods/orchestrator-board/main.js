@@ -70,7 +70,8 @@ export default class OrchestratorBoard extends View {
     const checks = { SUCCESS: ["✓", t.ansi2], FAILURE: ["✗", t.ansi1], ERROR: ["✗", t.ansi1], PENDING: ["●", t.ansi3], EXPECTED: ["●", t.ansi3] }[checksOf(pr)];
     const threads = pr && !done ? openThreads(pr) : 0;
     const state = !pr ? null : pr.state === "MERGED" ? ["Merged", t.ansi5] : pr.state === "CLOSED" ? ["Closed", t.dim] : pr.isDraft ? ["Draft", t.dim] : null;
-    const decision = !pr || done ? null : pr.reviewDecision === "APPROVED" ? ["Approved", t.ansi2] : pr.reviewDecision === "CHANGES_REQUESTED" ? ["Changes", t.ansi1] : null;
+    const decision = !pr || done ? null
+      : { APPROVED: ["Approved", t.ansi2], CHANGES_REQUESTED: ["Changes", t.ansi1], REVIEW_REQUIRED: ["Needs approval", t.dim] }[pr.reviewDecision] ?? null;
     const action = (key, label, tip, fn) => div().id(`${key}-${id}`).flex_none().px(5).rounded(4).text_color(t.dim)
       .hover((s) => s.bg(t.raised).text_color(t.foreground)).tooltip(tip)
       .on_click((_e, cx) => { cx.stop_propagation(); this.hovered = null; fn(); cx.notify(); })
@@ -89,7 +90,7 @@ export default class OrchestratorBoard extends View {
       .border_color(c.column === "needs" ? t.blocked : agent?.focused ? t.accent : t.border)
       .cursor_pointer()
       .hover((s) => s.bg(t.hover))
-      .tooltip(pr ? `${c.url}${c.by ? `\nSeen in ${c.by}` : ""}` : "Focus this agent")
+      .tooltip(pr ? `${c.url}${c.by ? `\nSeen in terminal ${c.by}` : ""}` : "Focus this agent")
       .on_hover((on, cx) => {
         if (on) this.hovered = id;
         else if (this.hovered === id) this.hovered = null;

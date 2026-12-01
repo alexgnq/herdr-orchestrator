@@ -21,20 +21,28 @@ export const pending = (pr) => ["PENDING", "EXPECTED"].includes(checksOf(pr));
 export const workBranch = (b) => Boolean(b) && !BASE.has(b);
 
 // Where a card stands, and why when it needs you.
-//   needs:    its agent asks something, or CI failed and no agent is fixing it
+//   needs:    its agent asks something, or CI failed on a PR that isn't a draft and no agent is fixing it
 //   building: an agent on a work branch without a PR yet
-//   review:   PR open and something is still going on: a draft, CI running, open threads,
-//             changes requested, or its agent working on it
-//   ready:    PR open, CI green (or none), nothing unresolved: your call to merge
+//   review:   PR open and something is still going on: a draft, CI running, open threads, changes
+//             requested, an approval the repo requires, or its agent working on it
+//   ready:    PR open, CI green (or none), nothing unresolved, approved or no approval required:
+//             it can be merged
 //   done:     merged or closed
 export function columnOf({ pr, agent }) {
   if (agent?.status === "blocked") return { column: "needs", reason: "Asks you" };
   if (!pr) return { column: "building" };
   if (pr.state !== "OPEN") return { column: "done" };
-  if (agent?.status === "working") return { column: "review" };
+  if (agent?.status === "working" || pr.isDraft) return { column: "review" };
   if (failing(pr)) return { column: "needs", reason: "CI failed" };
-  if (pr.isDraft || pending(pr) || openThreads(pr) || pr.reviewDecision === "CHANGES_REQUESTED") return { column: "review" };
+  if (pending(pr) || openThreads(pr) || ["CHANGES_REQUESTED", "REVIEW_REQUIRED"].includes(pr.reviewDecision)) return { column: "review" };
   return { column: "ready" };
+}
+
+// The Dock badge after a count: always set the first time (prev undefined: what an earlier run of the
+// board left there is unknown), then only when it changes.
+export function nextBadge(prev, needs) {
+  const value = needs > 0 ? String(needs) : null;
+  return { value, set: prev === undefined || prev !== value };
 }
 
 // One space's cards. A PR's agent is the pane on its branch (same repo); a pane that printed a link
