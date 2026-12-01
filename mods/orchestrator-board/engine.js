@@ -19,7 +19,7 @@ import { spaces, panes, terminals, exec, hc, appHome, window, setShared, notify,
 import * as fs from "fs/promises";
 import { prRefs } from "./urls.js";
 import { API, buildQuery, readResult, parseRemote } from "./github.js";
-import { cardsOf, workBranch, pending, nextBadge } from "./model.js";
+import { groupsOf, namedBy, agentName, workBranch, pending, nextBadge } from "./model.js";
 
 const ACTIVE_MS = 30000;
 const SETTLED_MS = 300000;
@@ -39,7 +39,7 @@ const E = {
   loading: false,
   // Saved: found PRs per space, hidden ones, merged/closed PRs (final), git remotes per folder,
   // the turn|status each terminal was last read at, folded spaces.
-  state: { found: {}, hidden: {}, closed: {}, remotes: {}, sigs: {}, folded: [], scope: "all", rejected: {} },
+  state: { found: {}, hidden: {}, closed: {}, remotes: {}, sigs: {}, folded: [], scope: "all", rejected: {}, names: {} },
   info: {},       // open PRs this run: url -> pr
   branchPr: {},   // "cwd\nbranch" -> url | null
   token: null,
@@ -86,6 +86,9 @@ async function save() {
   const live = new Set(terminals().map((t) => t.address));
   for (const a of Object.keys(E.state.sigs)) if (!live.has(a)) delete E.state.sigs[a];
   for (const [u, at] of Object.entries(E.state.rejected)) if (Date.now() - at > REJECTED_MS) delete E.state.rejected[u];
+  // Names are kept for agents that named a PR, so an ended agent's group keeps its name.
+  const named = new Set(Object.values(E.state.found).flatMap((urls) => Object.values(urls).flatMap((e) => Object.keys(namedBy(e)))));
+  for (const t of Object.keys(E.state.names)) if (!live.has(t) && !named.has(t)) delete E.state.names[t];
   const ids = new Set(spaces().map((s) => s.id));
   for (const [sp, urls] of Object.entries(E.state.found)) {
     if (ids.has(sp) || !Object.values(urls).every((u) => Date.now() - u.at > KEEP_MS)) continue;
@@ -96,13 +99,22 @@ async function save() {
   await fs.writeFile(statePath(), JSON.stringify({ ...E.state, stats: E.stats }));
 }
 
-function remember(space, url, by) {
+// A PR a terminal named (by: its address), or one found on a pane's branch (viaBranch). Every terminal
+// that names it is kept: the group a PR goes under is the agent that names the most PRs.
+function remember(space, url, by, viaBranch = false) {
   if (E.state.rejected[url]) return false;
   const s = (E.state.found[space] ??= {});
-  if (s[url]) return false;
-  s[url] = { by, at: Date.now() };
-  E.dirty = true;
-  return true;
+  const e = s[url];
+  if (!e) {
+    s[url] = viaBranch ? { at: Date.now(), seen: {}, branch: by } : { at: Date.now(), seen: { [by]: Date.now() } };
+    E.dirty = true;
+    return true;
+  }
+  if (!viaBranch && !namedBy(e)[by]) {
+    e.seen = { ...namedBy(e), [by]: Date.now() };
+    E.dirty = true;
+  }
+  return false;
 }
 
 // A link or reference GitHub has no PR for (an issue, a word that looked like a repo, a made-up link
@@ -152,16 +164,40 @@ function terminalsBySpace(local) {
     .map((t) => ({ address: t.address, space: owner.get(t.address), status: t.status, sig: `${READ_VERSION}|${t.turn ?? 0}|${t.state === "finished" ? "finished" : word(t.status)}` }));
 }
 
-// Every space's cards (model.js) from what Herdr and GitHub know now.
+// Every terminal pane, per space id.
+function panesBySpace(all) {
+  const spaceOf = new Map();
+  for (const s of all) for (const tab of s.tabs) spaceOf.set(tab.id, s.id);
+  const out = new Map(all.map((s) => [s.id, []]));
+  for (const p of panes()) {
+    const sp = spaceOf.get(p.tab);
+    if (sp && p.terminal) out.get(sp).push(p);
+  }
+  return out;
+}
+
+// Every space's agent groups (model.js) from what Herdr and GitHub know now.
 export function board(all = spaces()) {
-  const agents = agentsBySpace(all);
+  const bySpace = panesBySpace(all);
+  const parents = Object.fromEntries(terminals().filter((t) => t.parent).map((t) => [t.address, t.parent]));
   return all.map((space) => {
     const hidden = E.state.hidden[space.id] ?? {};
     const entries = Object.entries(E.state.found[space.id] ?? {});
-    const prs = entries.filter(([u]) => !hidden[u] && infoOf(u)).map(([u, f]) => ({ url: u, pr: infoOf(u), by: f.by }));
-    const { cards, others, older } = cardsOf({ agents: agents.get(space.id) ?? [], prs, branchPr: E.branchPr });
-    return { space, cards, others, older, hiddenCount: entries.filter(([u]) => hidden[u]).length };
+    const prs = entries.filter(([u]) => !hidden[u] && infoOf(u)).map(([u, entry]) => ({ url: u, pr: infoOf(u), entry }));
+    const { groups, older } = groupsOf({ panes: bySpace.get(space.id) ?? [], prs, branchPr: E.branchPr, parents, names: E.state.names });
+    return { space, groups, older, hiddenCount: entries.filter(([u]) => hidden[u]).length };
   });
+}
+
+// Remembers each agent's name and icon, for when it has ended.
+function rememberNames(all) {
+  for (const list of panesBySpace(all).values()) for (const p of list) {
+    if (!p.status) continue;
+    const next = { name: agentName(p), program: p.program ? { name: p.program.name, icon: p.program.icon, tint: p.program.tint } : null };
+    if (JSON.stringify(E.state.names[p.terminal]) === JSON.stringify(next)) continue;
+    E.state.names[p.terminal] = next;
+    E.dirty = true;
+  }
 }
 
 async function token() {
@@ -243,7 +279,7 @@ async function ask(urls, branches) {
     }
     for (const item of b) {
       E.branchPr[item.key] = r.branchPr[item.key];
-      if (r.branchPr[item.key]) remember(item.space, r.branchPr[item.key], item.terminal);
+      if (r.branchPr[item.key]) remember(item.space, r.branchPr[item.key], item.terminal, true);
     }
   }
   E.lastGithub = Date.now();
@@ -266,21 +302,24 @@ function followed() {
   return [...new Set(Object.entries(E.state.found).flatMap(([sp, urls]) => Object.keys(urls).filter((u) => !E.state.hidden[sp]?.[u])))];
 }
 
-// Notifications for cards that move to Ready or fail CI (Herdr itself tells you when an agent asks),
-// and the Dock badge: how many cards need you.
+// Notifications for PRs that move to Ready or fail CI (Herdr itself tells you when an agent asks),
+// and the Dock badge: agents that ask you something plus PRs that need you.
 function evaluate() {
   const cols = {};
   let needs = 0;
   const kanban = kanbanTarget();
-  for (const { cards } of board()) for (const c of cards) {
-    cols[c.id] = c.column;
+  for (const { groups } of board()) for (const g of groups) {
+    if (g.agent?.status === "blocked") needs++;
+    for (const c of g.prs) {
+    cols[c.url] = c.column;
     if (c.column === "needs") needs++;
-    const before = E.cols?.[c.id];
-    if (!E.cols || !before || before === c.column || !c.pr) continue;
+    const before = E.cols?.[c.url];
+    if (!E.cols || !before || before === c.column) continue;
     const name = `${c.url.split("/")[4]} #${c.pr.number}`;
     const action = kanban ? { name: "layout.select", args: kanban } : undefined;
     if (c.column === "ready") notify({ title: `Ready to merge: ${name}`, body: c.pr.title, level: "success", action });
     else if (c.column === "needs" && c.reason === "CI failed") notify({ title: `CI failed: ${name}`, body: c.pr.title, level: "error", action });
+    }
   }
   E.cols = cols;
   const badge = nextBadge(E.badge, needs);
@@ -322,6 +361,7 @@ export function tick(cx, force = false) {
   E.busySince = now;
   cx.spawn(async () => {
     try {
+      rememberNames(all);
       // Remotes first: they tell which owner a short "repo#12" belongs to.
       for (const cwd of cwds) {
         const r = await exec("git", ["-C", cwd, "remote", "get-url", "origin"], { timeout: 10000 }).catch(() => null);

@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { prUrls, prRefs } from "../mods/orchestrator-board/urls.js";
 import { parsePr, parseRemote, buildQuery, readResult } from "../mods/orchestrator-board/github.js";
-import { columnOf, cardsOf, nextBadge } from "../mods/orchestrator-board/model.js";
+import { columnOf, groupsOf, nextBadge } from "../mods/orchestrator-board/model.js";
 
 const pr = (over = {}) => ({
   url: "https://github.com/o/r/pull/1", number: 1, title: "t", state: "OPEN", isDraft: false, reviewDecision: null,
@@ -55,82 +55,88 @@ test("readResult maps aliases back, missing ones to null", () => {
 });
 
 test("columnOf follows the orchestrator's flow", () => {
-  const col = (p, a) => columnOf({ pr: p, agent: a }).column;
-  assert.equal(col(null, { status: "working" }), "building");
-  assert.equal(col(pr(), { status: "blocked" }), "needs");
-  assert.equal(col(pr(checks("FAILURE")), { status: "idle" }), "needs");
+  const col = (p, fixer) => columnOf(p, fixer).column;
+  assert.equal(col(pr(checks("FAILURE"))), "needs");
+  assert.equal(columnOf(pr(checks("FAILURE"))).reason, "CI failed");
   assert.equal(col(pr(checks("FAILURE")), { status: "working" }), "review");
-  assert.equal(col(pr(checks("PENDING")), null), "review");
-  assert.equal(col(pr({ reviewThreads: { nodes: [{ isResolved: false }] } }), null), "review");
-  assert.equal(col(pr({ isDraft: true }), null), "review");
-  assert.equal(col(pr({ reviewDecision: "CHANGES_REQUESTED" }), null), "review");
-  assert.equal(col(pr({ reviewDecision: "REVIEW_REQUIRED" }), null), "review");
-  assert.equal(col(pr({ reviewDecision: "APPROVED" }), null), "ready");
-  assert.equal(col(pr({ isDraft: true, ...checks("FAILURE") }), null), "review");
-  assert.equal(col(pr(), null), "ready");
-  assert.equal(col(pr(checks(null)), null), "ready");
+  assert.equal(col(pr({ isDraft: true, ...checks("FAILURE") })), "review");
+  assert.equal(col(pr(checks("PENDING"))), "review");
+  assert.equal(col(pr({ reviewThreads: { nodes: [{ isResolved: false }] } })), "review");
+  assert.equal(col(pr({ reviewDecision: "CHANGES_REQUESTED" })), "review");
+  assert.equal(col(pr({ reviewDecision: "REVIEW_REQUIRED" })), "review");
+  assert.equal(col(pr({ reviewDecision: "APPROVED" })), "ready");
+  assert.equal(col(pr()), "ready");
+  assert.equal(col(pr(checks(null))), "ready");
   assert.equal(col(pr({ state: "MERGED" }), { status: "working" }), "done");
 });
 
-test("cardsOf links PRs to agents by branch, not by who printed the link", () => {
+const pane = (terminal, over = {}) => ({ pane: `p-${terminal}`, terminal, status: "idle", branch: "main", cwd: "/repo", title: terminal, ...over });
+const ids = (g) => g.prs.map((x) => x.url.split("/").pop());
+
+test("a PR goes under the agent that created it: the implementer in its worktree, not the orchestrator that relayed it", () => {
+  const p1 = pr({ url: "https://github.com/o/r/pull/1" }), p2 = pr({ url: "https://github.com/o/r/pull/2", createdAt: "2026-12-01T11:00:00Z" });
+  const orch = pane("t1"), impl = pane("t2", { branch: "feat/a", cwd: "/wt/a" });
+  const { groups } = groupsOf({
+    panes: [orch, impl],
+    // The implementer printed READY first; the orchestrator named both PRs later.
+    prs: [{ url: p1.url, pr: p1, entry: { seen: { t2: 100, t1: 200 } } }, { url: p2.url, pr: p2, entry: { seen: { t1: 300 } } }],
+    branchPr: { "/wt/a\nfeat/a": p1.url },
+  });
+  assert.deepEqual(groups.map((g) => [g.terminal, ids(g)]), [["t1", ["2"]], ["t2", ["1"]]]);
+});
+
+test("in a checkout several agents share, the branch tells nothing: the first to print a PR made it", () => {
+  const a = pr({ url: "https://github.com/o/r/pull/466" }), b = pr({ url: "https://github.com/o/r/pull/467" }), c = pr({ url: "https://github.com/o/x/pull/34" });
+  const shared = { branch: "perf/x", cwd: "/repo" };
+  const panes = [pane("t1", shared), pane("t2", shared), pane("t19", { ...shared, program: { name: "Copilot" } })];
+  const { groups } = groupsOf({
+    panes,
+    prs: [{ url: a.url, pr: a, entry: { seen: { t19: 10, t1: 50 } } }, { url: b.url, pr: b, entry: { seen: { t1: 60 } } }, { url: c.url, pr: c, entry: { seen: { t1: 70 } } }],
+    branchPr: { "/repo\nperf/x": a.url },
+  });
+  assert.deepEqual(groups.map((g) => [g.terminal, g.prs.length]), [["t1", 2], ["t2", 0], ["t19", 1]]);
+});
+
+test("a PR found only by a branch: its agent in its own worktree, else Other PRs", () => {
+  const a = pr({ url: "https://github.com/o/r/pull/5" });
+  const solo = groupsOf({ panes: [pane("t1"), pane("t2", { branch: "feat/a", cwd: "/wt/a" })], prs: [{ url: a.url, pr: a, entry: { branch: "t2", seen: {} } }], branchPr: { "/wt/a\nfeat/a": a.url } });
+  assert.deepEqual(solo.groups.find((g) => g.terminal === "t2").prs.map((x) => x.url), [a.url]);
+  const shared = groupsOf({ panes: [pane("t1", { branch: "feat/a" }), pane("t2", { branch: "feat/a" })], prs: [{ url: a.url, pr: a, entry: { seen: {} } }], branchPr: { "/repo\nfeat/a": a.url } });
+  assert.equal(shared.groups.at(-1).id, "other");
+  assert.deepEqual(ids(shared.groups.at(-1)), ["5"]);
+});
+
+test("a helper an agent started counts as that agent; an ended agent keeps its PRs under its name", () => {
+  const a = pr({ url: "https://github.com/o/r/pull/7" }), b = pr({ url: "https://github.com/o/r/pull/8" });
+  const { groups } = groupsOf({
+    panes: [pane("t1")],
+    prs: [{ url: a.url, pr: a, entry: { seen: { t9: 1 } } }, { url: b.url, pr: b, entry: { seen: { t5: 1 } } }],
+    parents: { t9: "t1" },
+    names: { t5: { name: "Copilot: fix login", program: null } },
+  });
+  assert.deepEqual(groups.map((g) => [g.terminal, g.ended, g.name, ids(g)]), [["t1", false, "repo", ["7"]], ["t5", true, "Copilot: fix login", ["8"]]]);
+});
+
+test("a fixer working on a PR's branch keeps it in review; old merged PRs fold away", () => {
   const now = Date.parse("2026-12-01T12:00:00Z");
-  const orch = { pane: "p1", terminal: "t1", status: "working", branch: "main", cwd: "/repo" };
-  const impl = { pane: "p2", terminal: "t2", status: "working", branch: "feat/a", cwd: "/wt/a" };
-  const fresh = { pane: "p3", terminal: "t3", status: "idle", branch: "feat/b", cwd: "/wt/b" };
-  const a = pr({ url: "https://github.com/o/r/pull/1" });
+  const failingPr = pr({ url: "https://github.com/o/r/pull/3", ...checks("FAILURE") });
   const old = pr({ url: "https://github.com/o/r/pull/2", state: "MERGED", mergedAt: "2026-11-20T00:00:00Z" });
-  const { cards, others, older } = cardsOf({
-    agents: [orch, impl, fresh],
-    prs: [{ url: a.url, pr: a, by: "t1" }, { url: old.url, pr: old, by: "t1" }],
-    branchPr: { "/wt/a\nfeat/a": a.url }, now,
+  const { groups, older } = groupsOf({
+    panes: [pane("t1"), pane("t2", { status: "working", branch: "fix/ci", cwd: "/wt/ci" })],
+    prs: [{ url: failingPr.url, pr: failingPr, entry: { seen: { t1: 1 } } }, { url: old.url, pr: old, entry: { seen: { t1: 1 } } }],
+    branchPr: { "/wt/ci\nfix/ci": failingPr.url }, now,
   });
   assert.equal(older, 1);
-  assert.deepEqual(others.map((x) => x.pane), ["p1"]);
-  const byId = Object.fromEntries(cards.map((c) => [c.id, c]));
-  assert.equal(byId[a.url].agent.pane, "p2");
-  assert.equal(byId[a.url].column, "review");
-  assert.equal(byId["pane:p3"].column, "building");
+  // The agent in its own worktree on the branch made it, and it's working on it: in review.
+  const t2 = groups.find((g) => g.terminal === "t2");
+  assert.equal(t2.prs[0].column, "review");
+  assert.equal(t2.prs[0].fixer.terminal, "t2");
 });
 
-test("an agent whose PR merged before today stays visible as an agent, not a card", () => {
-  const now = Date.parse("2026-12-01T12:00:00Z");
-  const agent = { pane: "p9", status: "idle", branch: "feat/old", cwd: "/wt/old" };
-  const old = pr({ url: "https://github.com/o/r/pull/8", state: "MERGED", mergedAt: "2026-11-01T00:00:00Z" });
-  const { cards, others, older } = cardsOf({ agents: [agent], prs: [{ url: old.url, pr: old }], branchPr: { "/wt/old\nfeat/old": old.url }, now });
-  assert.equal(cards.length, 0);
-  assert.equal(older, 1);
-  assert.deepEqual(others.map((a) => a.pane), ["p9"]);
-});
-
-test("every agent on a PR's branch is on its card; the card goes by the most urgent", () => {
-  const a = pr({ url: "https://github.com/o/r/pull/66" });
-  const lead = { pane: "p1", terminal: "t1", status: "idle", branch: "perf/x", cwd: "/r" };
-  const helper = { pane: "p2", terminal: "t2", status: "blocked", branch: "perf/x", cwd: "/wt/x" };
-  const other = { pane: "p3", terminal: "t3", status: "working", branch: "perf/x", cwd: "/wt/y" };
-  const { cards, others } = cardsOf({
-    agents: [lead, helper, other], prs: [{ url: a.url, pr: a }],
-    branchPr: { "/r\nperf/x": a.url, "/wt/x\nperf/x": a.url, "/wt/y\nperf/x": a.url },
-  });
-  assert.equal(cards.length, 1);
-  assert.deepEqual(cards[0].agents.map((x) => x.pane), ["p1", "p2", "p3"]);
-  assert.equal(cards[0].agent.pane, "p2");
-  assert.equal(cards[0].column, "needs");
-  assert.equal(others.length, 0);
-});
-
-test("a plain shell on a branch links its PR but is no card of its own", () => {
-  const shell = { pane: "p5", status: null, branch: "feat/x", cwd: "/wt/x" };
+test("a plain shell is a group only when it owns a PR", () => {
   const a = pr({ url: "https://github.com/o/r/pull/4" });
-  const none = cardsOf({ agents: [shell], prs: [], branchPr: {} });
-  assert.equal(none.cards.length + none.others.length, 0);
-  const linked = cardsOf({ agents: [shell], prs: [{ url: a.url, pr: a }], branchPr: { "/wt/x\nfeat/x": a.url } });
-  assert.equal(linked.cards[0].agent.pane, "p5");
-});
-
-test("a blocked agent is a card even on main", () => {
-  const { cards } = cardsOf({ agents: [{ pane: "p1", status: "blocked", branch: "main", cwd: "/r" }], prs: [], branchPr: {} });
-  assert.equal(cards[0].column, "needs");
-  assert.equal(cards[0].reason, "Asks you");
+  assert.equal(groupsOf({ panes: [pane("t3", { status: null })], prs: [] }).groups.length, 0);
+  assert.equal(groupsOf({ panes: [pane("t3", { status: null })], prs: [{ url: a.url, pr: a, entry: { seen: { t3: 1 } } }] }).groups.length, 1);
 });
 
 test("nextBadge clears what an earlier run left, then sets only on change", () => {

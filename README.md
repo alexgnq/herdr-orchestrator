@@ -1,20 +1,22 @@
 # Orchestrator for Herdr
 
 A [Herdr](https://herdr.dev) layout for running several coding agents at once. Each space is one
-session, and a board beside the terminals shows every change its agents make, in any repo, from
-first commit to merge. Cards move by themselves; you never drag one.
+session. A board beside the terminals shows every agent in it, and under each agent the pull requests
+it coordinates, in any repo, from opened to merged. PRs move between stages by themselves; you never
+drag one.
 
-![The kanban: Building, Needs you, In review, Ready and Merged](preview.png)
+![The kanban: a lane per agent, its PRs in Needs you, In review, Ready and Merged](preview.png)
 
 <sub>The picture is the real app with public pull requests.</sub>
 
-| Column | A card is here when |
+| Column | A PR is here when |
 |---|---|
-| **Building** | an agent works on a branch that has no PR yet |
-| **Needs you** | its agent asks you something, or CI failed (not on a draft) and no agent is fixing it |
-| **In review** | the PR is a draft, CI runs, review threads are open, it waits for approval or changes were requested, or its agent is working on it |
+| **Needs you** | CI failed (not on a draft) and no agent is working on it |
+| **In review** | it's a draft, CI runs, review threads are open, it waits for approval or changes were requested, or an agent is working on its branch |
 | **Ready** | CI is green, nothing is unresolved, and it's approved (or needs no approval): it can be merged |
 | **Merged** | merged or closed today |
+
+An agent that asks you something is marked on its own header, with an **Answer…** button.
 
 ## Install
 
@@ -39,34 +41,36 @@ To use a `gh` account other than the active one, create `~/.config/herdr-app/orc
 
 ## Use
 
-- The **side board** lists each space's cards, the ones that need you first.
-- **⌘K** swaps the terminals for the full-width **kanban**, one lane per space, and back. Its
-  **All sessions / This space** switch shows every session or only the one you're in.
-- Two kinds of card. A **PR card** is filled and starts with a pull-request mark in its state's
-  color (green open, gray draft, purple merged, red closed), then `repo #n`, the title, its branch,
-  and a row for every agent on that branch. A **session card** is an agent without a PR yet: no fill,
-  led by the agent's own icon and name.
-- Click a card or an agent row to go to the agent. Click `repo #n` to open the PR. Hover a PR card
-  to hide it (×).
+- The **side board** lists each space, each agent in it, and that agent's PRs under it, the ones
+  that need you first. An agent with no PRs yet says so.
+- **⌘K** swaps the terminals for the full-width **kanban**, and back: per space, a lane per agent
+  with its PRs in the columns. Its **All sessions / This space** switch shows every session or only
+  the one you're in.
+- A PR card starts with a pull-request mark in its state's color (green open, gray draft, purple
+  merged, red closed), then `repo #n`, the title and its branch. When an agent works on that branch
+  (a fix round), its icon and status show at the end.
+- Click an agent to go to it. Click a PR to open it. Hover a PR to hide it (×).
+- An agent that has exited keeps its PRs under its last name, marked *ended*.
 
-### Act from a card
+### Act from the board
 
-Cards that need something get a button. Each opens a preview you can edit, and nothing is sent
+PRs and agents that need something get a button. Each opens a preview you can edit, and nothing is sent
 until you press **Send**.
 
 - **Answer…** when an agent asks you something. You see its question (the end of its screen, without
   the boxes) and its choices as buttons; click one, or type an answer. **⌘⇧K** opens it for the
   first agent that asks, in the shown space first.
 - **Send CI failure…** when a PR's CI failed. It fetches the failed checks of the latest commit and
-  the failing part of each job's log, and sends it to the PR's agent, or another agent you pick.
+  the failing part of each job's log, and sends it to the agent the PR is under, or another you pick.
 - **Send N threads…** when review threads are open. It sends every unresolved comment with its file,
   line and link, and asks the agent to fix each one or say why not, push, and reply READY.
 
 A round never types into an agent that shows a dialog; an answer you typed does.
-- You get a notification when a PR becomes ready to merge or its CI fails. Herdr itself already
-  tells you when an agent asks something. The Dock badge counts the cards that need you.
-- With [Corgi's PR review](https://github.com/saefty/herdr-corgi) in your layout, cards get a
-  **Review** button that opens the PR there.
+
+You get a notification when a PR becomes ready to merge or its CI fails. Herdr itself already tells
+you when an agent asks something. The Dock badge counts the agents that ask and the PRs that need
+you. With [Corgi's PR review](https://github.com/saefty/herdr-corgi) in your layout, PRs get a
+**Review** button that opens them there.
 
 ### How it finds the PRs
 
@@ -80,8 +84,11 @@ A round never types into an agent that shows a dialog; an answer you typed does.
   once a minute; otherwise a link could scroll away before the turn ends.
 - **Branches:** it also asks GitHub for the PR of every pane's branch, so give each agent its own
   worktree.
-- **Which agent:** a PR's agent is the pane on its branch, not whoever printed the link. An
-  orchestrator that prints every link doesn't take over its implementers' cards.
+- **Which agent:** a PR goes under the agent that created it. That's the agent in its own worktree
+  on the PR's branch; otherwise the agent that printed or named it first, since `gh pr create`
+  prints the link in the terminal that ran it. So an implementer keeps its PR even when the
+  orchestrator relays the link. A helper an agent started (`hc run`) counts as that agent. A PR
+  found only by a branch in a folder several agents share goes under *Other PRs*.
 
 ## What it costs
 
