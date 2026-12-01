@@ -47,7 +47,8 @@ export function nextBadge(prev, needs) {
 
 // One space's cards. A PR's agent is the pane on its branch (same repo); a pane that printed a link
 // isn't its agent (an orchestrator prints every PR's link). Agents without a PR become a card when
-// they ask something or work on a branch; the rest are `others`.
+// they ask something or work on a branch; other agents are `others`. A plain shell is never a card of
+// its own: it only links its branch's PR.
 //   space:    { id }
 //   agents:   panes of this space: { pane, terminal, status, branch, cwd, ... }
 //   prs:      [{ url, pr, by }] visible PRs of this space (pr non-null)
@@ -76,6 +77,7 @@ export function cardsOf({ agents, prs, branchPr, now = Date.now() }) {
   const finished = new Set([...agentOf].filter(([url]) => !cards.some((c) => c.id === url)).map(([, a]) => a.pane));
   for (const a of agents) {
     if (linked.has(a.pane)) continue;
+    if (!a.status) continue;
     if (a.status === "blocked" || (workBranch(a.branch) && !finished.has(a.pane))) {
       const { column, reason } = columnOf({ pr: null, agent: a });
       cards.push({ id: `pane:${a.pane}`, url: null, pr: null, agent: a, column, reason });

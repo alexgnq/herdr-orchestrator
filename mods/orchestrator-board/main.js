@@ -7,7 +7,7 @@
 import { View, div, image, svg } from "gpui-kit";
 import { v_flex, h_flex, TextareaState, Textarea } from "gpui-base";
 import { theme, run, exec, props, shared, settings, terminals, nextCommand, checking, openOverlay, closeOverlay, notify } from "herdr";
-import { engine, tick, board, agentsBySpace, firstToHear, toggleKanban, kanbanShown, kanbanTarget, reviewAvailable, review, hide, unhide, toggleFold } from "./engine.js";
+import { engine, tick, board, agentsBySpace, firstToHear, setScope, toggleKanban, kanbanShown, kanbanTarget, reviewAvailable, review, hide, unhide, toggleFold } from "./engine.js";
 import { COLUMNS, LIST_ORDER, checksOf, openThreads, failing } from "./model.js";
 import { ciRound, threadsRound, readQuestion, sendText, pressKeys } from "./actions.js";
 import { optionKeys } from "./rounds.js";
@@ -391,7 +391,11 @@ export default class OrchestratorBoard extends View {
   }
 
   renderKanban(t) {
-    const all = this.sessions();
+    const scope = engine().state.scope;
+    const all = this.sessions().filter((s) => scope !== "space" || s.space.active);
+    const tab = (id, label) => div().id(`scope-${id}`).px(9).h(22).flex().items_center().rounded(5).text_size(11.5).cursor_pointer()
+      .text_color(scope === id ? t.foreground : t.dim).when(scope === id, (el) => el.bg(t.selected))
+      .hover((s) => s.text_color(t.foreground)).on_click(() => setScope(id)).child(label);
     const count = (col) => all.reduce((n, s) => n + s.cards.filter((c) => c.column === col).length, 0);
     const GAP = 10;
     const head = h_flex().flex_none().gap(GAP).children(COLUMNS.map((col) =>
@@ -406,7 +410,9 @@ export default class OrchestratorBoard extends View {
     return v_flex().size_full().min_h(0).bg(t.chrome).rounded(10).border(1).border_color(t.border).text_size(13).px(14).pb(10).gap(8)
       .child(h_flex().h(40).flex_none().items_center().gap(10)
         .child(div().text_size(13).font_medium().text_color(t.foreground).child("Board"))
-        .child(div().text_size(11.5).text_color(t.dim).child(`${all.length} session${all.length === 1 ? "" : "s"}`))
+        .child(h_flex().p(2).gap(2).rounded(7).border(1).border_color(t.border)
+          .child(tab("all", "All sessions")).child(tab("space", "This space")))
+        .when(scope === "all", (el) => el.child(div().text_size(11.5).text_color(t.dim).child(`${all.length} session${all.length === 1 ? "" : "s"}`)))
         .child(div().flex_1())
         .child(this.refreshButton(t))
         .child(div().id("to-terminals").flex_none().px(8).h(24).rounded(6).flex().items_center().text_size(11.5).text_color(t.muted)

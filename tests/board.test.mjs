@@ -102,6 +102,15 @@ test("an agent whose PR merged before today stays visible as an agent, not a car
   assert.deepEqual(others.map((a) => a.pane), ["p9"]);
 });
 
+test("a plain shell on a branch links its PR but is no card of its own", () => {
+  const shell = { pane: "p5", status: null, branch: "feat/x", cwd: "/wt/x" };
+  const a = pr({ url: "https://github.com/o/r/pull/4" });
+  const none = cardsOf({ agents: [shell], prs: [], branchPr: {} });
+  assert.equal(none.cards.length + none.others.length, 0);
+  const linked = cardsOf({ agents: [shell], prs: [{ url: a.url, pr: a }], branchPr: { "/wt/x\nfeat/x": a.url } });
+  assert.equal(linked.cards[0].agent.pane, "p5");
+});
+
 test("a blocked agent is a card even on main", () => {
   const { cards } = cardsOf({ agents: [{ pane: "p1", status: "blocked", branch: "main", cwd: "/r" }], prs: [], branchPr: {} });
   assert.equal(cards[0].column, "needs");

@@ -21,7 +21,8 @@ Left to right, the same as Herdr's `main` layout with a third column:
   fold chevron, the space name (foreground when shown, muted otherwise), its machine for remote
   spaces, a small chip per agent that isn't a card (program icon and status), and "N open PRs".
   Cards follow, ordered Needs you, Ready, In review, Building, Merged.
-- **Kanban**: a 40 px header ("Board", "N sessions", ↻, a "Terminals" button), a row of five column
+- **Kanban**: a 40 px header ("Board", an "All sessions | This space" switch saved with the board's
+  state, "N sessions" for all, ↻, a "Terminals" button), a row of five column
   titles with counts (Needs you in the blocked color when not empty), then one lane per space: the
   same group header, and five equal columns of cards under it.
 - **A card** (surface, 1 px border, 8 px radius; the border is the blocked color in Needs you, the
@@ -40,7 +41,8 @@ Left to right, the same as Herdr's `main` layout with a third column:
 - **Columns** (`model.js` `columnOf`):
   - Needs you: the agent is `blocked` ("Asks you"), or CI failed on a PR that isn't a draft and no
     agent is working on it ("CI failed").
-  - Building: an agent on a work branch (not main, master, trunk, develop) without a PR.
+  - Building: an agent on a work branch (not main, master, trunk, develop) without a PR. A plain
+    shell (no agent status) is never a card of its own; on a PR's branch it links that PR.
   - In review: PR open, and a draft, CI running, unresolved review threads, `REVIEW_REQUIRED`
     ("Needs approval", dim) or `CHANGES_REQUESTED`, or its agent `working`.
   - Ready: PR open, CI green or none, nothing unresolved, approved or no approval required.

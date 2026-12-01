@@ -34,7 +34,7 @@ const E = {
   loading: false,
   // Saved: found PRs per space, hidden ones, merged/closed PRs (final), git remotes per folder,
   // the turn|status each terminal was last read at, folded spaces.
-  state: { found: {}, hidden: {}, closed: {}, remotes: {}, sigs: {}, folded: [] },
+  state: { found: {}, hidden: {}, closed: {}, remotes: {}, sigs: {}, folded: [], scope: "all" },
   info: {},       // open PRs this run: url -> pr
   branchPr: {},   // "cwd\nbranch" -> url | null
   token: null,
@@ -70,7 +70,7 @@ async function readJson(path) {
 
 async function load() {
   const s = await readJson(statePath());
-  if (s && typeof s === "object") for (const k of Object.keys(E.state)) if (s[k] && typeof s[k] === "object") E.state[k] = s[k];
+  if (s && typeof s === "object") for (const k of Object.keys(E.state)) if (s[k] && typeof s[k] === typeof E.state[k]) E.state[k] = s[k];
 }
 
 async function save() {
@@ -403,6 +403,14 @@ export function unhide(space) {
   E.dirty = true;
   save();
   E.nextGithub = 0;
+  bump();
+}
+
+// The kanban shows every session ("all") or only the shown space's ("space").
+export function setScope(scope) {
+  E.state.scope = scope === "space" ? "space" : "all";
+  E.dirty = true;
+  save();
   bump();
 }
 

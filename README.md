@@ -40,7 +40,8 @@ To use a `gh` account other than the active one, create `~/.config/herdr-app/orc
 ## Use
 
 - The **side board** lists each space's cards, the ones that need you first.
-- **⌘K** swaps the terminals for the full-width **kanban**, one lane per space, and back.
+- **⌘K** swaps the terminals for the full-width **kanban**, one lane per space, and back. Its
+  **All sessions / This space** switch shows every session or only the one you're in.
 - Click a card to go to its agent. Click `repo #n` to open the PR. Hover a card to hide it (×).
 
 ### Act from a card
