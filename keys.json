@@ -1,5 +1,6 @@
 {
   "global": {
-    "cmd-k": "orchestrator-board.kanban"
+    "cmd-k": "orchestrator-board.kanban",
+    "cmd-shift-k": "orchestrator-board.answer"
   }
 }

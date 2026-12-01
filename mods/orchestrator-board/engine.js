@@ -103,7 +103,7 @@ function forget(url) {
 }
 
 // Agent panes and panes on a work branch, per space id.
-function agentsBySpace(all = spaces()) {
+export function agentsBySpace(all = spaces()) {
   const spaceOf = new Map();
   for (const s of all) for (const tab of s.tabs) spaceOf.set(tab.id, s.id);
   const out = new Map(all.map((s) => [s.id, []]));
@@ -158,6 +158,40 @@ async function token() {
   return E.token;
 }
 
+const HEADERS = (t) => ({ Authorization: `bearer ${t}`, "User-Agent": "herdr-orchestrator" });
+
+// One GraphQL query for an action (a click): its data, or an Error saying why not.
+export async function githubQuery(body) {
+  const t = await token();
+  if (!t) throw new Error(E.error ?? "No GitHub token");
+  const res = await fetch(API, { method: "POST", headers: { ...HEADERS(t), "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  E.stats.requests++;
+  if (res.status === 401) { E.token = null; throw new Error("GitHub refused the token. Run: gh auth login"); }
+  const json = await res.json();
+  if (!json?.data) throw new Error(String(json?.message ?? json?.errors?.[0]?.message ?? `GitHub answered ${res.status}`));
+  return json.data;
+}
+
+// A text download from GitHub's REST API (a job log): { status, text }. GitHub answers a log with a
+// redirect to short-lived signed storage; Herdr won't follow a redirect to another host while the
+// request carries the token (good: the token stays with GitHub), and names the target in its error.
+// The signed link needs no token, so it's fetched again without one, as a browser would.
+export async function githubText(url) {
+  const t = await token();
+  if (!t) throw new Error(E.error ?? "No GitHub token");
+  let res;
+  try {
+    res = await fetch(url, { headers: HEADERS(t) });
+  } catch (e) {
+    const signed = /redirect from \S+ to (https:\/\/\S+) refused/.exec(String(e?.message ?? e))?.[1];
+    if (!signed) throw new Error("GitHub's log link couldn't be followed");
+    E.stats.requests++;
+    res = await fetch(signed, { headers: { "User-Agent": "herdr-orchestrator" } });
+  }
+  E.stats.requests++;
+  return { status: res.status, text: res.status === 200 ? await res.text() : "" };
+}
+
 // Asks GitHub about urls and branches, one request per batch.
 async function ask(urls, branches) {
   if (!urls.length && !branches.length) return;
@@ -169,11 +203,7 @@ async function ask(urls, branches) {
     if (!q) continue;
     let res, json;
     try {
-      res = await fetch(API, {
-        method: "POST",
-        headers: { Authorization: `bearer ${t}`, "Content-Type": "application/json", "User-Agent": "herdr-orchestrator" },
-        body: JSON.stringify(q),
-      });
+      res = await fetch(API, { method: "POST", headers: { ...HEADERS(t), "Content-Type": "application/json" }, body: JSON.stringify(q) });
       E.stats.requests++;
       json = await res.json();
     } catch (e) {
@@ -322,6 +352,14 @@ export function kanbanTarget() {
 export function kanbanShown() {
   const k = kanbanTarget();
   return Boolean(k) && pathTo((n) => n.id === k.stack)?.at(-1)?.active === k.child;
+}
+
+// Every shown copy gets a command (the side list and the kanban): true for the first in 500 ms.
+let lastCommand = { c: null, at: 0 };
+export function firstToHear(c) {
+  if (lastCommand.c === c && Date.now() - lastCommand.at < 500) return false;
+  lastCommand = { c, at: Date.now() };
+  return true;
 }
 
 // Shows the kanban view, or the other child of its stack (the terminals) when it's shown.

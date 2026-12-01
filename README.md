@@ -23,8 +23,9 @@ You need the Herdr desktop app and the GitHub CLI (`gh`), logged in.
 1. Clone this repo.
 2. Copy `layouts/orchestrator.json`, `layouts/orchestrator.svg` and `mods/orchestrator-board/` into
    `~/.config/herdr-app/`, at the same paths.
-3. Add `"cmd-k": "orchestrator-board.kanban"` to the `global` section of
-   `~/.config/herdr-app/keys.json` (or pick another key).
+3. Add the two keys from this repo's `keys.json` to the `global` section of
+   `~/.config/herdr-app/keys.json`: `cmd-k` for the kanban and `cmd-shift-k` to answer the agent
+   that waits on you (or pick other keys).
 4. Switch to it: `herdr-app do layout.switch '{"name":"orchestrator"}'`.
 
 Or ask an agent running in Herdr to "add the layout from github.com/alexgnq/herdr-orchestrator":
@@ -41,6 +42,21 @@ To use a `gh` account other than the active one, create `~/.config/herdr-app/orc
 - The **side board** lists each space's cards, the ones that need you first.
 - **⌘K** swaps the terminals for the full-width **kanban**, one lane per space, and back.
 - Click a card to go to its agent. Click `repo #n` to open the PR. Hover a card to hide it (×).
+
+### Act from a card
+
+Cards that need something get a button. Each opens a preview you can edit, and nothing is sent
+until you press **Send**.
+
+- **Answer…** when an agent asks you something. You see its question (the end of its screen, without
+  the boxes) and its choices as buttons; click one, or type an answer. **⌘⇧K** opens it for the
+  first agent that asks, in the shown space first.
+- **Send CI failure…** when a PR's CI failed. It fetches the failed checks of the latest commit and
+  the failing part of each job's log, and sends it to the PR's agent, or another agent you pick.
+- **Send N threads…** when review threads are open. It sends every unresolved comment with its file,
+  line and link, and asks the agent to fix each one or say why not, push, and reply READY.
+
+A round never types into an agent that shows a dialog; an answer you typed does.
 - You get a notification when a PR becomes ready to merge or its CI fails. Herdr itself already
   tells you when an agent asks something. The Dock badge counts the cards that need you.
 - With [Corgi's PR review](https://github.com/saefty/herdr-corgi) in your layout, cards get a
@@ -68,6 +84,7 @@ The board polls nothing it doesn't have to:
 - **Merged and closed PRs:** saved and never asked about again. A link to a PR that doesn't exist is
   dropped.
 - **Token:** read from `gh` once and kept in memory only. It's never written anywhere.
+- **Buttons:** they ask GitHub only when you click one.
 
 Hover ↻ to see how many processes and requests it has used since it started.
 
@@ -76,7 +93,8 @@ Hover ↻ to see how many processes and requests it has used since it started.
 - GitHub only, for spaces on this computer. Spaces on other machines show their agents, not their PRs.
 - A PR shows only when a terminal in the space printed its link or a pane is on its branch. PRs you
   made outside Herdr, or in a terminal closed before the board saw it, don't show.
-- The board only reads. It never comments on, merges or changes a PR.
+- The board never comments on, merges or changes a PR. It only sends text and keys to your agents,
+  after you press Send or pick a choice.
 
 ## Develop
 

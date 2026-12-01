@@ -55,7 +55,26 @@ Left to right, the same as Herdr's `main` layout with a third column:
   that space, and Review hands it to Corgi's PR review when the layout has a `pr-review` block.
   A space header folds its group in both views.
 - **Keys**: `cmd-k` (`orchestrator-board.kanban`) toggles kanban and terminals; the kanban button
-  and "Terminals" do the same.
+  and "Terminals" do the same. `cmd-shift-k` (`orchestrator-board.answer`) opens Answer for the
+  first card that asks, the shown space first. `orchestrator-board.send:<ask|ci|threads>:<PR url>`
+  opens that dialog for a PR's card.
+- **Card buttons** (22 px, bordered; Answer's border in the blocked color), under the card, only
+  where they apply. Each opens a 780 px dialog (another copy of the mod, `props.view: "send"`) on the
+  popover color: a 15 px title, the PR or the kind of ask under it, then:
+  - **Answer…** (an agent that is `blocked`): the end of its screen (`hc read`, frames and blank lines
+    removed, monospace), its numbered choices as buttons (the selected one with the accent border),
+    "Read the screen again", "Go to the agent", and a three-row text box. A choice sends the arrow
+    keys and Enter (`hc keys`); typed text goes with `hc send --force`.
+  - **Send CI failure…** (open PR, failing CI): "To" chips of the space's agents (the PR's own
+    first), and an editable text box filled with: the PR and commit, each failed check with its
+    link, the failing part of up to three Actions job logs (the step that ended in the last
+    `##[error]`, timestamps removed; for a long step its first line, each failure line with 3 lines
+    before and 8 after, and the last 25), and "Find the cause, fix it, and push. When CI should pass,
+    reply READY <url>."
+  - **Send N threads…** (open PR, unresolved threads): the same, filled with each unresolved thread
+    (file:line, outdated, every comment's author and text, its link) and "For each one: fix it, or
+    explain why not. Push, then reply READY <url>."
+  - Cancel and Send; Send pastes with `hc send` and Enter, then a toast says who got it.
 - **Notifications**: a card that moves to Ready posts "Ready to merge: repo #n"; one that moves to
   Needs you because CI failed posts "CI failed: repo #n". Clicking either shows the kanban. Herdr
   already notifies when an agent asks, so the board doesn't. The Dock badge counts cards in Needs you.
@@ -81,13 +100,15 @@ Left to right, the same as Herdr's `main` layout with a third column:
     `git -C <cwd> remote get-url origin` (once per folder) and `gh auth token` (once), `fetch` to
     `https://api.github.com/graphql`, `notify`, `setBadge`, and `layout.select`, `layout.show`,
     `space.select`, `pane.focus`. Opens links with `open`.
-  - `model.js` (cards and columns), `github.js` (the query, values as GraphQL variables) and `urls.js`
-    (links in terminal text): pure, tested under node.
+  - `actions.js`: what the buttons do (GitHub queries on click, `hc read`, `hc send`, `hc keys`).
+  - `model.js` (cards and columns), `github.js` (the query, values as GraphQL variables), `urls.js`
+    (links in terminal text) and `rounds.js` (log excerpts, messages, an agent's choices and the keys
+    that pick one): pure, tested under node.
 - State: `<app home>/orchestrator-board.state.json` (found PRs per space, hidden ones, merged and
   closed PRs, git remotes per folder, the turn each terminal was read at, folded spaces, counters).
   Settings: `<app home>/orchestrator-board.json`, optional: `{ "githubUser": "<login>" }` picks
   which `gh` account's token to use.
-- `keys.json`: `cmd-k` → `orchestrator-board.kanban`.
+- `keys.json`: `cmd-k` → `orchestrator-board.kanban`, `cmd-shift-k` → `orchestrator-board.answer`.
 
 ## Watch out
 
@@ -106,6 +127,15 @@ Left to right, the same as Herdr's `main` layout with a third column:
 - GitHub's search `checks:failure` also matches PRs whose older runs failed; the board goes by the
   latest commit's status (`statusCheckRollup`).
 - Review needs Corgi's `pr-review` (github.com/saefty/herdr-corgi) as a block in the layout.
+- GitHub answers a job log with a redirect to signed storage on another host. Herdr's `fetch` refuses
+  that redirect while the request carries the token and names the target in its error; fetch that
+  link again without the token. Logs older than GitHub keeps answer 410.
+- `hc send` refuses to type into an agent that shows a dialog (`{"error": {...}}` on stdout, with a
+  hint); only a typed answer passes `--force`.
+- A hot reload of `main.js` can leave the old build's `nextCommand()` loop waiting; it swallows the
+  next command unless the loop touches `cx` right after a command arrives (which ends it).
+- Agents draw dialogs in boxes, and a small pane may not show the whole question; strip the frames,
+  and offer to go to the agent.
 
 ## Done when
 
@@ -118,4 +148,8 @@ Left to right, the same as Herdr's `main` layout with a third column:
 - With no agent working and CI settled, ↻'s tooltip shows no new processes and one request per
   five minutes.
 - An agent that prints a PR link and exits leaves that PR on its space's board.
+- On a Copilot asking for permission, Answer shows its question and choices; picking "No" sends
+  down, down, Enter and the agent goes back to idle.
+- Send CI failure on a PR with a failed Actions job shows the failing test and its error, and Send
+  threads lists every unresolved thread with its link.
 - Restarting the board with nothing in Needs you clears the Dock badge.

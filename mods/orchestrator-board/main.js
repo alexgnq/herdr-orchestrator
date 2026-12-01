@@ -1,13 +1,16 @@
 // Orchestrator board: every space is one session; its cards are the changes its agents make, from
-// first commit to merge, in any repo. Two views of one engine (engine.js): the side list
-// (no props) and the kanban (props { view: "kanban" }). Read-only: clicks focus an agent, open a PR,
-// or hand it to Corgi's PR review when the layout has it.
+// first commit to merge, in any repo. Views of one engine (engine.js): the side list (no props), the
+// kanban (props { view: "kanban" }) and the send dialog (props { view: "send", ... }). Clicks focus
+// an agent, open a PR, or hand it to Corgi's PR review when the layout has it. Card buttons answer an
+// agent or send it a round (a CI failure, review threads) after a preview you confirm.
 
 import { View, div, image, svg } from "gpui-kit";
-import { v_flex, h_flex } from "gpui-base";
-import { theme, run, exec, props, shared, nextCommand, checking } from "herdr";
-import { engine, tick, board, toggleKanban, kanbanShown, kanbanTarget, reviewAvailable, review, hide, unhide, toggleFold } from "./engine.js";
-import { COLUMNS, LIST_ORDER, checksOf, openThreads } from "./model.js";
+import { v_flex, h_flex, TextareaState, Textarea } from "gpui-base";
+import { theme, run, exec, props, shared, settings, terminals, nextCommand, checking, openOverlay, closeOverlay, notify } from "herdr";
+import { engine, tick, board, agentsBySpace, firstToHear, toggleKanban, kanbanShown, kanbanTarget, reviewAvailable, review, hide, unhide, toggleFold } from "./engine.js";
+import { COLUMNS, LIST_ORDER, checksOf, openThreads, failing } from "./model.js";
+import { ciRound, threadsRound, readQuestion, sendText, pressKeys } from "./actions.js";
+import { optionKeys } from "./rounds.js";
 
 const ASSET = "mods/orchestrator-board";
 
@@ -30,6 +33,7 @@ function icon(p, size, color) {
 
 export default class OrchestratorBoard extends View {
   init(_props, cx) {
+    if (props()?.view === "send") return this.initSend(cx);
     this.kanban = props()?.view === "kanban";
     this.hovered = null;
     if (checking()) return;
@@ -38,8 +42,12 @@ export default class OrchestratorBoard extends View {
     cx.spawn(async (cx) => {
       for (;;) {
         const c = await nextCommand();
+        // Touching cx first ends a loop left over from an earlier build of this file (a hot reload),
+        // instead of letting it swallow the command.
+        cx.notify();
         if (c === "kanban") toggleKanban();
         else if (c === "refresh") tick(cx, true);
+        else if (firstToHear(c)) this.command(c);
       }
     });
   }
@@ -77,6 +85,16 @@ export default class OrchestratorBoard extends View {
       .on_click((_e, cx) => { cx.stop_propagation(); this.hovered = null; fn(); cx.notify(); })
       .child(label);
     const pic = agent ? icon(agent.program, 13, t.foreground) : null;
+    // Buttons that send something: only where there's something to send.
+    const sends = [];
+    if (agent && c.reason === "Asks you") sends.push(["ask", "Answer…", "See what it asks and answer it"]);
+    if (pr && !done && failing(pr)) sends.push(["ci", "Send CI failure…", "The failing part of the CI log, to send to an agent"]);
+    if (threads > 0) sends.push(["threads", `Send ${threads} thread${threads === 1 ? "" : "s"}…`, "The unresolved review comments, to send to an agent"]);
+    const button = ([kind, label, tip]) => div().id(`${kind}-${id}`).flex_none().px(7).h(22).flex().items_center().rounded(5)
+      .border(1).border_color(kind === "ask" ? t.blocked : t.input).text_size(11).text_color(t.foreground)
+      .hover((s) => s.bg(t.raised)).tooltip(tip)
+      .on_click((_e, cx) => { cx.stop_propagation(); this.openSend(kind, space, c); })
+      .child(label);
 
     return v_flex()
       .id(`card-${id}`)
@@ -118,7 +136,182 @@ export default class OrchestratorBoard extends View {
           .child(svg(`${ASSET}/git-branch.svg`).size(10).flex_none())
           .child(div().min_w(0).flex_1().truncate().child(agent.branch)))
         .when(!agent.branch, (el) => el.child(div().flex_1()))
-        .child(this.status(t, agent.status))));
+        .child(this.status(t, agent.status))))
+      .when(sends.length > 0, (el) => el.child(h_flex().pt(3).gap(6).flex_wrap().children(sends.map(button))));
+  }
+
+  // answer: the Answer dialog for the most urgent agent that asks something (the shown space first).
+  // send:<ask|ci|threads>:<PR url>: that dialog for the PR's card.
+  command(c) {
+    const lanes = board().sort((a, b) => Number(b.space.active) - Number(a.space.active));
+    if (c === "answer") {
+      for (const l of lanes) {
+        const card = l.cards.find((x) => x.reason === "Asks you");
+        if (card) return this.openSend("ask", l.space, card);
+      }
+      notify({ title: "No agent is asking you anything", level: "info", timeout: 3000 });
+      return;
+    }
+    const m = /^send:(ask|ci|threads):(https:\/\/github\.com\/.+)$/.exec(c);
+    if (!m) return;
+    for (const l of lanes) {
+      const card = l.cards.find((x) => x.url === m[2]);
+      if (card) return this.openSend(m[1], l.space, card);
+    }
+    notify({ title: "That PR isn't on the board", body: m[2], level: "warning", timeout: 4000 });
+  }
+
+  // The send dialog: another copy of this mod, as an overlay.
+  openSend(kind, space, c) {
+    openOverlay({
+      mod: "orchestrator-board", kind: "dialog", width: 780, height: kind === "ask" ? 640 : 600,
+      props: { view: "send", kind, space: space.id, url: c.url, title: c.pr?.title ?? null, number: c.pr?.number ?? null, terminal: c.agent?.terminal ?? null },
+    });
+  }
+
+  // --- The send dialog: gathers what to send, shows it editable, sends on Send. ---
+
+  initSend(cx) {
+    const p = props();
+    this.s = { phase: "loading", error: null, tail: "", options: [], target: p.terminal ?? this.agents()[0]?.terminal ?? null };
+    this.area = TextareaState.new({ value: "", placeholder: p.kind === "ask" ? "Type an answer" : "", rows: p.kind === "ask" ? 3 : 14 });
+    this.area.on("change", (_e, cx) => cx.notify());
+    if (checking()) return;
+    this.load(cx);
+  }
+
+  // The agents of the dialog's space, the card's own first.
+  agents() {
+    const p = props();
+    const list = (agentsBySpace().get(p.space) ?? []).filter((a) => a.status);
+    return [...list.filter((a) => a.terminal === p.terminal), ...list.filter((a) => a.terminal !== p.terminal)];
+  }
+
+  load(cx) {
+    const p = props();
+    this.s.phase = "loading";
+    this.s.error = null;
+    cx.spawn(async (cx) => {
+      try {
+        if (p.kind === "ask") Object.assign(this.s, await readQuestion(this.s.target));
+        else this.area.set_value(await (p.kind === "ci" ? ciRound(p.url) : threadsRound(p.url)));
+        this.s.phase = "ready";
+        this.area.focus();
+      } catch (e) {
+        this.s.phase = "error";
+        this.s.error = String(e?.message ?? e);
+      }
+      cx.notify();
+    });
+  }
+
+  done(text) {
+    const target = this.agents().find((a) => a.terminal === this.s.target);
+    notify({ title: `Sent to ${target ? agentName(target) : this.s.target}`, body: text, level: "success", timeout: 4000 });
+    closeOverlay(props().overlay);
+  }
+
+  send(cx) {
+    const text = this.area.value().trim();
+    if (!text || !this.s.target || this.s.phase === "sending") return;
+    this.s.phase = "sending";
+    cx.spawn(async (cx) => {
+      try {
+        await sendText(this.s.target, text, props().kind === "ask");
+        this.done(text.split("\n")[0].slice(0, 120));
+      } catch (e) {
+        this.s.phase = "error";
+        this.s.error = String(e?.message ?? e);
+        cx.notify();
+      }
+    });
+    cx.notify();
+  }
+
+  pick(n, label, cx) {
+    const keys = optionKeys(this.s.options, n);
+    if (!keys || this.s.phase === "sending") return;
+    this.s.phase = "sending";
+    cx.spawn(async (cx) => {
+      try {
+        await pressKeys(this.s.target, keys);
+        this.done(`${n}. ${label}`);
+      } catch (e) {
+        this.s.phase = "error";
+        this.s.error = String(e?.message ?? e);
+        cx.notify();
+      }
+    });
+    cx.notify();
+  }
+
+  renderSend(t) {
+    const p = props();
+    const s = this.s;
+    const mono = settings().font_family ?? "JetBrains Mono";
+    const agents = this.agents();
+    const target = agents.find((a) => a.terminal === s.target);
+    const title = { ask: `Answer ${target ? agentName(target) : "the agent"}`, ci: "Send the CI failure", threads: "Send the review threads" }[p.kind];
+    // What kind of ask it reported (permission, question, ...), and whether its screen shows the question.
+    const kind = terminals().find((x) => x.address === s.target)?.report?.kind;
+    const asks = kind ? `Asks for ${String(kind).replace(/_/g, " ")}` : "Asks you";
+    const subject = p.number ? `${p.url.split("/")[4]} #${p.number}${p.title ? ` · ${p.title}` : ""}` : p.kind === "ask" ? asks : null;
+    const cutOff = p.kind === "ask" && s.phase === "ready" && !s.options.length && s.tail.split("\n").length < 6;
+    const btn = (id, text, primary, enabled, action) => h_flex().id(id).h(32).px(14).items_center().rounded(8)
+      .border_1().border_color(primary ? t.solid : t.input).bg(primary ? t.solid : t.raised)
+      .text_color(primary ? t.solid_foreground : t.foreground).text_size(12.5).font_medium()
+      .when(enabled, (el) => el.cursor_pointer().hover((st) => st.opacity(0.88)).on_click(action))
+      .when(!enabled, (el) => el.opacity(0.45))
+      .child(text);
+    const canSend = s.phase === "ready" && Boolean(s.target) && Boolean(this.area.value().trim());
+    return v_flex().id("send").size_full().min_h(0).p(18).gap(10).bg(t.popover).text_color(t.foreground).text_size(13)
+      .child(h_flex().items_center().gap(8)
+        .child(div().flex_1().min_w(0).truncate().text_size(15).font_semibold().child(title))
+        .child(div().text_size(11).text_color(t.dim).child("Esc")))
+      .when(Boolean(subject), (el) => el.child(div().min_w(0).truncate().text_size(12).text_color(t.muted).child(subject)))
+      // Who gets it: the card's agent, or another agent of the space for a round.
+      .when(p.kind !== "ask", (el) => el.child(h_flex().gap(6).items_center().flex_wrap()
+        .child(div().text_size(11.5).text_color(t.dim).child("To"))
+        .children(agents.map((a) => h_flex().id(`to-${a.terminal}`).h(24).px(8).gap(5).items_center().rounded(6)
+          .border(1).border_color(a.terminal === s.target ? t.accent : t.input).cursor_pointer()
+          .hover((st) => st.bg(t.raised))
+          .on_click((_e, cx) => { this.s.target = a.terminal; cx.notify(); })
+          .when(Boolean(icon(a.program, 12, t.foreground)), (b) => b.child(icon(a.program, 12, t.foreground)))
+          .child(div().text_size(11.5).child(agentName(a)))
+          .child(this.status(t, a.status))))
+        .when(!agents.length, (r) => r.child(div().text_size(11.5).text_color(t.blocked).child("No agent in this space to send it to.")))))
+      // What it asks: the end of its screen, and its choices as buttons.
+      .when(p.kind === "ask", (el) => el
+        .child(v_flex().id("screen").flex_1().min_h(0).p(10).rounded(8).bg(t.background).border(1).border_color(t.border)
+          .overflow_y_scrollbar().font_family(mono).text_size(11.5).text_color(t.muted)
+          .children((s.tail || (s.phase === "loading" ? "Reading its screen…" : "")).split("\n").map((l) => div().child(l || " "))))
+        .when(s.options.length > 0, (e2) => e2.child(h_flex().gap(6).flex_wrap()
+          .children(s.options.map((o) => h_flex().id(`opt-${o.n}`).h(28).px(10).items_center().rounded(7)
+            .border(1).border_color(o.selected ? t.accent : t.input).cursor_pointer().text_size(12)
+            .hover((st) => st.bg(t.raised))
+            .on_click((_e, cx) => this.pick(o.n, o.label, cx))
+            .child(`${o.n}. ${o.label}`)))))
+        .when(cutOff, (e2) => e2.child(div().text_size(11.5).text_color(t.muted)
+          .child("Its pane may be too small to show the whole question. Go to the agent, or make its pane bigger and read again.")))
+        .child(h_flex().gap(12)
+          .child(div().id("reread").text_size(11).text_color(t.dim).cursor_pointer().hover((st) => st.text_color(t.foreground))
+            .on_click((_e, cx) => this.load(cx)).child("Read the screen again"))
+          .when(Boolean(target), (r) => r.child(div().id("goto").text_size(11).text_color(t.dim).cursor_pointer().hover((st) => st.text_color(t.foreground))
+            .on_click(() => {
+              closeOverlay(p.overlay);
+              if (kanbanShown()) toggleKanban(false);
+              run("space.select", { id: p.space });
+              run("pane.focus", { pane: target.pane });
+            }).child("Go to the agent")))))
+      .child(Textarea.new(this.area).when(p.kind !== "ask", (e2) => e2.flex_1().min_h(0)).when(p.kind === "ask", (e2) => e2.h(76))
+        .p(10).rounded(8).border_1().border_color(t.input).bg(t.background).font_family(mono).text_size(12).text_color(t.foreground))
+      .when(s.phase === "loading" && p.kind !== "ask", (el) => el.child(div().text_size(11.5).text_color(t.dim).child(p.kind === "ci" ? "Fetching the failed checks and their logs…" : "Fetching the review threads…")))
+      .when(Boolean(s.error), (el) => el.child(div().text_size(11.5).text_color(t.blocked).child(s.error)))
+      .child(h_flex().gap(8).items_center()
+        .child(div().flex_1().min_w(0).truncate().text_size(11).text_color(t.dim)
+          .child(target ? `Pasted into ${agentName(target)} and sent with Enter. Edit it first if you like.` : ""))
+        .child(btn("send-cancel", "Cancel", false, true, () => closeOverlay(p.overlay)))
+        .child(btn("send-go", s.phase === "sending" ? "Sending…" : "Send", true, canSend, (_e, cx) => this.send(cx))));
   }
 
   // An agent that isn't a card (an orchestrator on main): a small chip in its space's header.
@@ -227,6 +420,7 @@ export default class OrchestratorBoard extends View {
   render() {
     shared("orchestrator-board.rev"); // the engine bumps it when its data changes
     const t = theme();
+    if (props()?.view === "send") return this.renderSend(t);
     return this.kanban ? this.renderKanban(t) : this.renderList(t);
   }
 }
