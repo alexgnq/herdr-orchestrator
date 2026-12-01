@@ -1,0 +1,106 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { prUrls } from "../mods/orchestrator-board/urls.js";
+import { parsePr, parseRemote, buildQuery, readResult } from "../mods/orchestrator-board/github.js";
+import { columnOf, cardsOf } from "../mods/orchestrator-board/model.js";
+
+const pr = (over = {}) => ({
+  url: "https://github.com/o/r/pull/1", number: 1, title: "t", state: "OPEN", isDraft: false, reviewDecision: null,
+  createdAt: "2026-12-01T10:00:00Z", mergedAt: null, closedAt: null,
+  commits: { nodes: [{ commit: { statusCheckRollup: { state: "SUCCESS" } } }] }, reviewThreads: { nodes: [] }, ...over,
+});
+const checks = (state) => ({ commits: { nodes: [{ commit: { statusCheckRollup: { state } } }] } });
+
+test("prUrls finds links, once each, without trailing punctuation or paths", () => {
+  assert.deepEqual(prUrls("READY https://github.com/a/b/pull/12.\nsee https://github.com/a/b/pull/12/files"), ["https://github.com/a/b/pull/12"]);
+  assert.equal(prUrls("https://github.com/o/r1/pull/1 and https://github.com/o/r2/pull/2").length, 2);
+});
+
+test("prUrls joins a link an agent's TUI wrapped at full width, inside a box", () => {
+  const W = 40, row = (s) => ("│ " + s).padEnd(W - 1) + "│";
+  const box = [row("Opened the pull request:"), "│ https://github.com/example-corp/rocketr│", row("y/pull/2104"), row("1. next")].join("\n");
+  assert.deepEqual(prUrls(box), ["https://github.com/example-corp/rocketry/pull/2104"]);
+});
+
+test("prUrls doesn't join a link that ends a short line", () => {
+  assert.deepEqual(prUrls("y".repeat(80) + "\nREADY https://github.com/a/b/pull/7\n1. next"), ["https://github.com/a/b/pull/7"]);
+});
+
+test("parsePr and parseRemote", () => {
+  assert.deepEqual(parsePr("https://github.com/o/r.x/pull/9"), { owner: "o", name: "r.x", number: 9 });
+  assert.equal(parsePr("https://gitlab.com/o/r/pull/9"), null);
+  assert.equal(parseRemote("git@github.com:o/r.git\n"), "o/r");
+  assert.equal(parseRemote("https://github.com/o/r"), "o/r");
+  assert.equal(parseRemote("https://gitlab.com/o/r.git"), null);
+});
+
+test("buildQuery keeps values out of the query text", () => {
+  const q = buildQuery(["https://github.com/o/r/pull/3"], [{ key: "k", repo: "o/r", branch: 'x"){evil}' }]);
+  assert.ok(!q.query.includes("evil"));
+  assert.equal(q.variables.bb0, 'x"){evil}');
+  assert.equal(q.variables.x0, 3);
+  assert.equal(buildQuery([], []), null);
+});
+
+test("readResult maps aliases back, missing ones to null", () => {
+  const prs = ["https://github.com/o/r/pull/1", "https://github.com/o/r/pull/2"];
+  const branches = [{ key: "a", repo: "o/r", branch: "feat" }, { key: "b", repo: "o/r", branch: "none" }];
+  const found = pr({ url: "https://github.com/o/r/pull/5" });
+  const r = readResult({ data: { p0: { pullRequest: pr() }, p1: null, b0: { pullRequests: { nodes: [found] } }, b1: { pullRequests: { nodes: [] } } } }, prs, branches);
+  assert.equal(r.info[prs[0]].number, 1);
+  assert.equal(r.info[prs[1]], null);
+  assert.equal(r.branchPr.a, found.url);
+  assert.equal(r.branchPr.b, null);
+  assert.equal(r.info[found.url], found);
+});
+
+test("columnOf follows the orchestrator's flow", () => {
+  const col = (p, a) => columnOf({ pr: p, agent: a }).column;
+  assert.equal(col(null, { status: "working" }), "building");
+  assert.equal(col(pr(), { status: "blocked" }), "needs");
+  assert.equal(col(pr(checks("FAILURE")), { status: "idle" }), "needs");
+  assert.equal(col(pr(checks("FAILURE")), { status: "working" }), "review");
+  assert.equal(col(pr(checks("PENDING")), null), "review");
+  assert.equal(col(pr({ reviewThreads: { nodes: [{ isResolved: false }] } }), null), "review");
+  assert.equal(col(pr({ isDraft: true }), null), "review");
+  assert.equal(col(pr({ reviewDecision: "CHANGES_REQUESTED" }), null), "review");
+  assert.equal(col(pr(), null), "ready");
+  assert.equal(col(pr(checks(null)), null), "ready");
+  assert.equal(col(pr({ state: "MERGED" }), { status: "working" }), "done");
+});
+
+test("cardsOf links PRs to agents by branch, not by who printed the link", () => {
+  const now = Date.parse("2026-12-01T12:00:00Z");
+  const orch = { pane: "p1", terminal: "t1", status: "working", branch: "main", cwd: "/repo" };
+  const impl = { pane: "p2", terminal: "t2", status: "working", branch: "feat/a", cwd: "/wt/a" };
+  const fresh = { pane: "p3", terminal: "t3", status: "idle", branch: "feat/b", cwd: "/wt/b" };
+  const a = pr({ url: "https://github.com/o/r/pull/1" });
+  const old = pr({ url: "https://github.com/o/r/pull/2", state: "MERGED", mergedAt: "2026-11-20T00:00:00Z" });
+  const { cards, others, older } = cardsOf({
+    agents: [orch, impl, fresh],
+    prs: [{ url: a.url, pr: a, by: "t1" }, { url: old.url, pr: old, by: "t1" }],
+    branchPr: { "/wt/a\nfeat/a": a.url }, now,
+  });
+  assert.equal(older, 1);
+  assert.deepEqual(others.map((x) => x.pane), ["p1"]);
+  const byId = Object.fromEntries(cards.map((c) => [c.id, c]));
+  assert.equal(byId[a.url].agent.pane, "p2");
+  assert.equal(byId[a.url].column, "review");
+  assert.equal(byId["pane:p3"].column, "building");
+});
+
+test("an agent whose PR merged before today stays visible as an agent, not a card", () => {
+  const now = Date.parse("2026-12-01T12:00:00Z");
+  const agent = { pane: "p9", status: "idle", branch: "feat/old", cwd: "/wt/old" };
+  const old = pr({ url: "https://github.com/o/r/pull/8", state: "MERGED", mergedAt: "2026-11-01T00:00:00Z" });
+  const { cards, others, older } = cardsOf({ agents: [agent], prs: [{ url: old.url, pr: old }], branchPr: { "/wt/old\nfeat/old": old.url }, now });
+  assert.equal(cards.length, 0);
+  assert.equal(older, 1);
+  assert.deepEqual(others.map((a) => a.pane), ["p9"]);
+});
+
+test("a blocked agent is a card even on main", () => {
+  const { cards } = cardsOf({ agents: [{ pane: "p1", status: "blocked", branch: "main", cwd: "/r" }], prs: [], branchPr: {} });
+  assert.equal(cards[0].column, "needs");
+  assert.equal(cards[0].reason, "Asks you");
+});

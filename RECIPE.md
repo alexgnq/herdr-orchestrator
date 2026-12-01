@@ -1,0 +1,115 @@
+# Orchestrator
+
+A Herdr layout for running several coding agents at once. Each space is one session: a board beside
+the terminals shows every change its agents make, in any repo, from first commit to merge. Cards move
+by themselves between Building, Needs you, In review, Ready and Merged, worked out from the agents'
+status and GitHub's PRs. `cmd-k` swaps the terminals for a full-width kanban.
+
+![Orchestrator](preview.png)
+
+## What you see
+
+Left to right, the same as Herdr's `main` layout with a third column:
+
+- **Sidebar** (268 px, chrome): Herdr's own `spaces`, `agents` and `workspace-chrome`, unchanged.
+- **Work column**: Herdr's `tabs` bar (42 px), then `work-stack`, a header-less stack that shows
+  either the active tab's terminals (`main`, panes as cards with the `pane` header, 8 px gaps,
+  10 px radius) or the kanban (`kanban`). Herdr's Files and Changes panel (`panel`, hidden at start)
+  sits right of it, then `board` (320 px, min 240, max 600). The status bar runs along the bottom.
+- **Board** (side list): a 40 px header ("Board", "N need you" in the blocked color, a kanban button,
+  ↻), then one group per space with agents or PRs (the shown space always). A group header has a
+  fold chevron, the space name (foreground when shown, muted otherwise), its machine for remote
+  spaces, a small chip per agent that isn't a card (program icon and status), and "N open PRs".
+  Cards follow, ordered Needs you, Ready, In review, Building, Merged.
+- **Kanban**: a 40 px header ("Board", "N sessions", ↻, a "Terminals" button), a row of five column
+  titles with counts (Needs you in the blocked color when not empty), then one lane per space: the
+  same group header, and five equal columns of cards under it.
+- **A card** (surface, 1 px border, 8 px radius; the border is the blocked color in Needs you, the
+  accent when its agent has the keyboard):
+  - top line, 11 px dim: `repo #number` (or "No PR yet"), then the reason ("CI failed", "Asks
+    you") in the blocked color, CI (✓ ansi2, ✗ ansi1, ● ansi3), "N open" review threads in the
+    blocked color, Approved (ansi2) or Changes (ansi1), Draft, Merged (ansi5) or Closed;
+  - the PR title at 12.5 px (dim once merged or closed), or the agent's name;
+  - its agent, when one works on the PR's branch: program icon, name, branch icon and branch, status
+    (spinner working, filled dot blocked or done, ring idle).
+- Under a space's cards, dim notes: PRs merged or closed before today, hidden PRs ("N hidden ·
+  show"), and for a space on another machine that its PRs aren't looked up.
+
+## How it behaves
+
+- **Columns** (`model.js` `columnOf`):
+  - Needs you: the agent is `blocked` ("Asks you"), or CI failed and no agent is working on it
+    ("CI failed").
+  - Building: an agent on a work branch (not main, master, trunk, develop) without a PR.
+  - In review: PR open, and a draft, CI running, unresolved review threads, changes requested, or
+    its agent `working`.
+  - Ready: PR open, CI green or none, nothing unresolved.
+  - Merged: merged or closed today; older ones fold into the note.
+- **Which PRs** belong to a space: every `github.com/<owner>/<repo>/pull/<n>` link any of its
+  terminals printed (and every helper terminal they started), plus the newest PR of each pane's
+  branch. A PR's agent is the pane on its branch, never the pane that printed the link, so an
+  orchestrator printing every READY link doesn't take over its implementers' cards.
+- **Clicks**: a card focuses its agent (switching space, and back to the terminals from the
+  kanban); without an agent it opens the PR. `repo #n` opens the PR. On hover, × hides a PR from
+  that space, and Review hands it to Corgi's PR review when the layout has a `pr-review` block.
+  A space header folds its group in both views.
+- **Keys**: `cmd-k` (`orchestrator-board.kanban`) toggles kanban and terminals; the kanban button
+  and "Terminals" do the same.
+- **Notifications**: a card that moves to Ready posts "Ready to merge: repo #n"; one that moves to
+  Needs you because CI failed posts "CI failed: repo #n". Clicking either shows the kanban. Herdr
+  already notifies when an agent asks, so the board doesn't. The Dock badge counts cards in Needs you.
+- **What it costs**: a terminal is read (`hc read`) only when its turn or status changed and it
+  isn't working: the whole history the first time, the last 400 lines after. GitHub is one GraphQL
+  request with an alias per PR and branch, every 30 s while CI runs or an agent works on a PR, every
+  5 min otherwise, never with no open PR, and never while the window is hidden. Merged and closed
+  PRs are saved and not asked again. The token comes from `gh auth token` once and stays in memory.
+  ↻'s tooltip counts processes, requests and reads since start.
+
+## Built from
+
+- `layouts/orchestrator.json`: `main`'s tree with `work-stack` (`main`: `{ "tab": "active" }`,
+  `kanban`: `orchestrator-board` with `{ "view": "kanban" }`) and the `board` block
+  (`orchestrator-board`, no props). No theme or fonts: it follows the person's settings.
+- `mods/orchestrator-board/`:
+  - `main.js`: both views; `props().view` picks one. Each copy ticks the engine every 5 s and listens
+    for `kanban` and `refresh` commands.
+  - `engine.js`: one engine shared by both copies (module scope is shared). It bumps shared key
+    `orchestrator-board.rev` when its data changes so both redraw. Uses `spaces()`, `panes()`,
+    `terminals()` (labels `herdr.space`, `parent`, `turn`, `status`), `hc read`, `exec` for
+    `git -C <cwd> remote get-url origin` (once per folder) and `gh auth token` (once), `fetch` to
+    `https://api.github.com/graphql`, `notify`, `setBadge`, and `layout.select`, `layout.show`,
+    `space.select`, `pane.focus`. Opens links with `open`.
+  - `model.js` (cards and columns), `github.js` (the query, values as GraphQL variables) and `urls.js`
+    (links in terminal text): pure, tested under node.
+- State: `<app home>/orchestrator-board.state.json` (found PRs per space, hidden ones, merged and
+  closed PRs, git remotes per folder, the turn each terminal was read at, folded spaces, counters).
+  Settings: `<app home>/orchestrator-board.json`, optional: `{ "githubUser": "<login>" }` picks
+  which `gh` account's token to use.
+- `keys.json`: `cmd-k` → `orchestrator-board.kanban`.
+
+## Watch out
+
+- The side list and the kanban have different props, so they don't share `localStorage`: state lives
+  in the engine and its file, not in `localStorage`.
+- `<mod>.<command>` reaches every shown copy: with both views shown, both get `kanban`. The engine acts
+  on the first one in 300 ms.
+- Agents' TUIs wrap long lines themselves (Claude Code, Copilot): a link that runs to the end of a
+  full-width line continues at the start of the next. `hc read` already joins lines the terminal
+  wrapped.
+- `gh auth token` runs with `GITHUB_TOKEN` and `GH_TOKEN` unset, so a token in the environment
+  doesn't pick the identity.
+- Only GitHub: GitLab and other hosts' links are ignored. PRs are found for spaces on this computer
+  only; remote spaces show their agents.
+- A PR nobody printed and that isn't on a pane's branch doesn't show.
+- Review needs Corgi's `pr-review` (github.com/saefty/herdr-corgi) as a block in the layout.
+
+## Done when
+
+- `node --test` passes.
+- `herdr-app check mods/orchestrator-board` passes, and `herdr-app status` shows no mod errors.
+- A pane that prints PR links from two repos puts both PRs under its space within a few seconds of
+  its turn ending, in the right columns; a link to a PR that doesn't exist shows nothing.
+- A pane on a new branch is a Building card; a pane on a PR's branch shows on that PR's card.
+- `cmd-k` swaps terminals and kanban; clicking a card focuses its agent and shows the terminals.
+- With no agent working and CI settled, ↻'s tooltip shows no new processes and one request per
+  five minutes.

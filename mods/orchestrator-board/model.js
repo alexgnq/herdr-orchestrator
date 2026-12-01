@@ -1,0 +1,79 @@
+// The board's cards and columns, worked out from Herdr's panes and GitHub's PRs. Pure (no Herdr
+// calls), so tests run it under plain node.
+
+export const BASE = new Set(["main", "master", "trunk", "develop"]);
+export const DAY = 86400000;
+
+export const COLUMNS = [
+  { id: "building", label: "Building" },
+  { id: "needs", label: "Needs you" },
+  { id: "review", label: "In review" },
+  { id: "ready", label: "Ready" },
+  { id: "done", label: "Merged" },
+];
+// The side list shows what needs you first.
+export const LIST_ORDER = ["needs", "ready", "review", "building", "done"];
+
+export const checksOf = (pr) => pr?.commits?.nodes?.[0]?.commit?.statusCheckRollup?.state ?? null;
+export const openThreads = (pr) => (pr?.reviewThreads?.nodes ?? []).filter((n) => !n.isResolved).length;
+export const failing = (pr) => ["FAILURE", "ERROR"].includes(checksOf(pr));
+export const pending = (pr) => ["PENDING", "EXPECTED"].includes(checksOf(pr));
+export const workBranch = (b) => Boolean(b) && !BASE.has(b);
+
+// Where a card stands, and why when it needs you.
+//   needs:    its agent asks something, or CI failed and no agent is fixing it
+//   building: an agent on a work branch without a PR yet
+//   review:   PR open and something is still going on: a draft, CI running, open threads,
+//             changes requested, or its agent working on it
+//   ready:    PR open, CI green (or none), nothing unresolved: your call to merge
+//   done:     merged or closed
+export function columnOf({ pr, agent }) {
+  if (agent?.status === "blocked") return { column: "needs", reason: "Asks you" };
+  if (!pr) return { column: "building" };
+  if (pr.state !== "OPEN") return { column: "done" };
+  if (agent?.status === "working") return { column: "review" };
+  if (failing(pr)) return { column: "needs", reason: "CI failed" };
+  if (pr.isDraft || pending(pr) || openThreads(pr) || pr.reviewDecision === "CHANGES_REQUESTED") return { column: "review" };
+  return { column: "ready" };
+}
+
+// One space's cards. A PR's agent is the pane on its branch (same repo); a pane that printed a link
+// isn't its agent (an orchestrator prints every PR's link). Agents without a PR become a card when
+// they ask something or work on a branch; the rest are `others`.
+//   space:    { id }
+//   agents:   panes of this space: { pane, terminal, status, branch, cwd, ... }
+//   prs:      [{ url, pr, by }] visible PRs of this space (pr non-null)
+//   branchPr: { "cwd\nbranch": url | null }
+export function cardsOf({ agents, prs, branchPr, now = Date.now() }) {
+  const agentOf = new Map();
+  const linked = new Set();
+  for (const a of agents) {
+    const url = workBranch(a.branch) ? branchPr[`${a.cwd}\n${a.branch}`] : null;
+    if (url && !agentOf.has(url)) { agentOf.set(url, a); linked.add(a.pane); }
+  }
+  const cards = [];
+  let older = 0;
+  for (const { url, pr, by } of prs) {
+    const agent = agentOf.get(url) ?? null;
+    const { column, reason } = columnOf({ pr, agent });
+    if (column === "done" && now - Date.parse(pr.mergedAt ?? pr.closedAt ?? 0) > DAY) {
+      // Its card is gone; its agent, if still around, stays visible as an agent.
+      older++;
+      if (agent) linked.delete(agent.pane);
+      continue;
+    }
+    cards.push({ id: url, url, pr, agent, by, column, reason });
+  }
+  const others = [];
+  const finished = new Set([...agentOf].filter(([url]) => !cards.some((c) => c.id === url)).map(([, a]) => a.pane));
+  for (const a of agents) {
+    if (linked.has(a.pane)) continue;
+    if (a.status === "blocked" || (workBranch(a.branch) && !finished.has(a.pane))) {
+      const { column, reason } = columnOf({ pr: null, agent: a });
+      cards.push({ id: `pane:${a.pane}`, url: null, pr: null, agent: a, column, reason });
+    } else others.push(a);
+  }
+  // Newest first within a column; cards without a PR by pane order.
+  cards.sort((x, y) => String(y.pr?.createdAt ?? "").localeCompare(String(x.pr?.createdAt ?? "")));
+  return { cards, others, older };
+}
