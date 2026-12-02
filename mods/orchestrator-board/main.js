@@ -148,7 +148,7 @@ export default class OrchestratorBoard extends View {
         .text_color(g.ended || g.id === "other" ? t.muted : t.foreground).child(g.name))
       .when(g.ended, (el) => el.child(div().flex_none().text_size(10.5).text_color(t.dim).child("ended")))
       .when(open > 0, (el) => el.child(div().flex_none().text_size(10.5).text_color(t.dim).child(`${open} open`)))
-      .when(!g.prs.length, (el) => el.child(div().flex_none().text_size(10.5).text_color(t.dim).child("no PRs")))
+      .when(!open, (el) => el.child(div().flex_none().text_size(10.5).text_color(t.dim).child(g.prs.length ? "no open PRs" : "no PRs")))
       .when(asks, (el) => el.child(div().id(`ask-${space.id}-${g.id}`).flex_none().px(7).h(22).flex().items_center().rounded(5)
         .border(1).border_color(t.blocked).text_size(11).text_color(t.foreground).hover((s) => s.bg(t.raised))
         .tooltip("See what it asks and answer it")
@@ -345,10 +345,12 @@ export default class OrchestratorBoard extends View {
       .when(open > 0, (el) => el.child(div().text_size(10.5).text_color(t.dim).child(`${open} open PR${open === 1 ? "" : "s"}`)));
   }
 
-  notes(t, s) {
+  // merged: how many merged or closed today to mention (the side list leaves them out; the kanban shows them).
+  notes(t, s, merged = 0) {
     const out = [];
     const note = (text) => div().px(6).text_size(11).text_color(t.dim).child(text);
     if (s.space.machine) out.push(note("PRs are only found for spaces on this computer."));
+    if (merged) out.push(note(`${merged} merged or closed today`));
     if (s.older) out.push(note(`${s.older} merged or closed before today`));
     if (s.hiddenCount) out.push(div().id(`unhide-${s.space.id}`).px(6).text_size(11).text_color(t.dim).cursor_pointer()
       .hover((st) => st.text_color(t.foreground)).on_click(() => unhide(s.space.id)).child(`${s.hiddenCount} hidden · show`));
@@ -384,14 +386,18 @@ export default class OrchestratorBoard extends View {
     for (const s of all) {
       items.push(this.spaceHeader(t, s, s.folded));
       if (s.folded) continue;
+      // Only what's still in play: merged and closed PRs are on the kanban.
+      let merged = 0;
       for (const g of s.groups) {
         items.push(this.groupHeader(t, s.space, g));
+        const open = g.prs.filter((c) => c.column !== "done");
+        merged += g.prs.length - open.length;
         // Its PRs, indented under it on a guide line.
-        if (g.prs.length) items.push(v_flex().flex_none().ml(13).pl(9).gap(6).border_l(1).border_color(t.border)
-          .children([...g.prs].sort((a, b) => rank(a) - rank(b)).map((c) => this.card(t, s.space, c, g))));
+        if (open.length) items.push(v_flex().flex_none().ml(13).pl(9).gap(6).border_l(1).border_color(t.border)
+          .children(open.sort((a, b) => rank(a) - rank(b)).map((c) => this.card(t, s.space, c, g))));
       }
       if (!s.groups.length) items.push(div().px(6).text_size(11.5).text_color(t.dim).child("No agents or PRs yet."));
-      items.push(...this.notes(t, s));
+      items.push(...this.notes(t, s, merged));
     }
     return v_flex().size_full().min_h(0).bg(t.chrome).rounded(10).border(1).border_color(t.border).text_size(13)
       .child(h_flex().px(12).h(40).flex_none().items_center().gap(8)

@@ -41,8 +41,9 @@ To use a `gh` account other than the active one, create `~/.config/herdr-app/orc
 
 ## Use
 
-- The **side board** lists each space, each agent in it, and that agent's PRs under it, the ones
-  that need you first. An agent with no PRs yet says so.
+- The **side board** lists each space, each agent in it, and that agent's open PRs under it, the
+  ones that need you first. Merged and closed PRs are left out there (a line says how many merged
+  today); the kanban shows them.
 - **⌘K** swaps the terminals for the full-width **kanban**, and back: per space, a lane per agent
   with its PRs in the columns. Its **All sessions / This space** switch shows every session or only
   the one you're in.

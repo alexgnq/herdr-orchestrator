@@ -21,10 +21,11 @@ Left to right, the same as Herdr's `main` layout with a third column:
   - a space header: fold chevron, name (foreground when shown, muted otherwise), its machine for
     remote spaces, "asks you" (blocked color) when folded and an agent asks, "N open PRs";
   - an agent header per agent (30 px): program icon (14 px), name (12.5 px, medium; muted when
-    ended), "ended", "N open" or "no PRs", an **Answer…** button and a blocked-color border when it
+    ended), "ended", "N open", "no open PRs" or "no PRs", an **Answer…** button and a blocked-color border when it
     asks, its status (spinner working, filled dot blocked or done, ring idle);
-  - its PRs under it, indented 13 px on a 1 px guide line, ordered Needs you, Ready, In review,
-    Merged.
+  - its open PRs under it, indented 13 px on a 1 px guide line, ordered Needs you, Ready, In
+    review; merged and closed ones are left out (the kanban has them), and the space's notes say
+    "N merged or closed today". The header says "no open PRs" when all its PRs are done.
 - **Kanban**: a 40 px header ("Board", an "All sessions | This space" switch saved with the board's
   state, "N sessions" for all, ↻, a "Terminals" button), a row of four column titles with counts
   (Needs you in the blocked color when not empty), then each space: its header, and per agent a
