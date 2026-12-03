@@ -64,3 +64,14 @@ export function prRefs(text, owners = []) {
   }
   return [...found];
 }
+
+// Rows from Herdr's own terminal view (terminalRows) as text: a row the program wrapped joins the next
+// one without a line break, so a link split over rows comes out whole. An empty cell is a space.
+export function rowsText(rows) {
+  let out = "";
+  for (const r of rows ?? []) {
+    const line = (r.cells ?? []).map((c) => c.text || " ").join("");
+    out += r.wrapped ? line : `${line.trimEnd()}\n`;
+  }
+  return out;
+}

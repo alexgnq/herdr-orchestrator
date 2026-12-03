@@ -1,1 +1,9 @@
-{ "place": "none", "title": "Orchestrator board" }
+{
+  "place": "none",
+  "title": "Orchestrator board",
+  "palette": [
+    { "title": "Board: kanban or terminals", "command": "orchestrator-board.kanban", "group": "Board", "words": "kanban orchestrator prs agents" },
+    { "title": "Board: answer the agent that waited longest", "command": "orchestrator-board.answer", "group": "Board", "words": "answer blocked asks permission" },
+    { "title": "Board: check PRs now", "command": "orchestrator-board.refresh", "group": "Board", "words": "refresh github ci" }
+  ]
+}

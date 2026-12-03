@@ -1,8 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { prUrls, prRefs, createdLinks } from "../mods/orchestrator-board/urls.js";
+import { prUrls, prRefs, createdLinks, rowsText } from "../mods/orchestrator-board/urls.js";
 import { parsePr, parseRemote, buildQuery, readResult } from "../mods/orchestrator-board/github.js";
-import { columnOf, groupsOf, nextBadge } from "../mods/orchestrator-board/model.js";
+import { columnOf, groupsOf, nextBadge, waited } from "../mods/orchestrator-board/model.js";
 
 const pr = (over = {}) => ({
   url: "https://github.com/o/r/pull/1", number: 1, title: "t", state: "OPEN", isDraft: false, reviewDecision: null,
@@ -187,4 +187,22 @@ test("the terminal that ran gh pr create owns the PR, ahead of anyone who named 
   const shared = { branch: "perf/x", cwd: "/repo" };
   const { groups } = groupsOf({ panes: [pane("t1", shared), pane("t19", shared)], prs: [{ url: a.url, pr: a, entry: { seen: { t1: 10, t19: 50 }, creator: "t19" } }] });
   assert.deepEqual(groups.map((g) => [g.terminal, g.prs.length]), [["t1", 0], ["t19", 1]]);
+});
+
+test("rowsText joins rows the program wrapped and keeps the others apart", () => {
+  const row = (s, wrapped = false) => ({ wrapped, cells: [...s].map((ch) => ({ text: ch === "_" ? "" : ch, wide: false })) });
+  const text = rowsText([row("READY https://github.com/acme/bil", true), row("ling-api/pull/7"), row("next__line")]);
+  assert.equal(text, "READY https://github.com/acme/billing-api/pull/7\nnext  line\n");
+  assert.deepEqual(prUrls(text), ["https://github.com/acme/billing-api/pull/7"]);
+});
+
+test("agents that ask come first, the one that waited longest first; waited() is short", () => {
+  const { groups } = groupsOf({ panes: [pane("t1"), pane("t2", { status: "blocked", since: 2000 }), pane("t3", { status: "blocked", since: 1000 })], prs: [] });
+  assert.deepEqual(groups.map((g) => g.terminal), ["t3", "t2", "t1"]);
+  const now = Date.parse("2026-12-03T12:00:00Z");
+  assert.equal(waited(now - 30000, now), "now");
+  assert.equal(waited(now - 6 * 60000, now), "6m");
+  assert.equal(waited(now - 3 * 3600000, now), "3h");
+  assert.equal(waited(now - 2 * 86400000, now), "2d");
+  assert.equal(waited(null, now), "");
 });

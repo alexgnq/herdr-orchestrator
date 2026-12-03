@@ -6,9 +6,9 @@
 
 import { View, div, image, svg } from "gpui-kit";
 import { v_flex, h_flex, TextareaState, Textarea } from "gpui-base";
-import { theme, run, exec, props, shared, settings, terminals, nextCommand, checking, openOverlay, closeOverlay, notify } from "herdr";
+import { theme, run, exec, props, shared, settings, terminals, window, nextCommand, checking, openOverlay, closeOverlay, notify } from "herdr";
 import { engine, tick, board, agentsBySpace, firstToHear, setScope, toggleKanban, kanbanShown, kanbanTarget, reviewAvailable, review, hide, unhide, toggleFold } from "./engine.js";
-import { COLUMNS, LIST_ORDER, checksOf, openThreads, failing, agentName } from "./model.js";
+import { COLUMNS, LIST_ORDER, checksOf, openThreads, failing, agentName, waited } from "./model.js";
 import { ciRound, threadsRound, readQuestion, sendText, pressKeys } from "./actions.js";
 import { optionKeys } from "./rounds.js";
 
@@ -31,6 +31,8 @@ export default class OrchestratorBoard extends View {
     this.hovered = null;
     if (checking()) return;
     cx.timer.every(5000, (cx) => tick(cx));
+    // Waiting times ("asks · 6m") move on by the minute, while the window shows.
+    cx.timer.every(60000, (cx) => { if (window()?.visible !== false) cx.notify(); });
     tick(cx);
     cx.spawn(async (cx) => {
       for (;;) {
@@ -149,6 +151,10 @@ export default class OrchestratorBoard extends View {
       .when(g.ended, (el) => el.child(div().flex_none().text_size(10.5).text_color(t.dim).child("ended")))
       .when(open > 0, (el) => el.child(div().flex_none().text_size(10.5).text_color(t.dim).child(`${open} open`)))
       .when(!open, (el) => el.child(div().flex_none().text_size(10.5).text_color(t.dim).child(g.prs.length ? "no open PRs" : "no PRs")))
+      // How long it has asked, worked or sat idle (when its state last changed).
+      .when(Boolean(g.agent?.since), (el) => el.child(div().flex_none().text_size(10.5)
+        .text_color(asks ? t.blocked : t.dim).tooltip(asks ? "Waiting for you" : g.agent.status === "working" ? "Working" : "Since its last change")
+        .child(`${asks ? "asks · " : ""}${waited(g.agent.since)}`)))
       .when(asks, (el) => el.child(div().id(`ask-${space.id}-${g.id}`).flex_none().px(7).h(22).flex().items_center().rounded(5)
         .border(1).border_color(t.blocked).text_size(11).text_color(t.foreground).hover((s) => s.bg(t.raised))
         .tooltip("See what it asks and answer it")
@@ -162,10 +168,10 @@ export default class OrchestratorBoard extends View {
   command(c) {
     const lanes = board().sort((a, b) => Number(b.space.active) - Number(a.space.active));
     if (c === "answer") {
-      for (const l of lanes) {
-        const g = l.groups.find((x) => x.agent?.status === "blocked");
-        if (g) return this.openSend("ask", l.space, { agent: g.agent });
-      }
+      // The agent that has waited longest, anywhere.
+      const asking = lanes.flatMap((l) => l.groups.filter((x) => x.agent?.status === "blocked").map((g) => ({ space: l.space, g })))
+        .sort((a, b) => (a.g.agent.since ?? Infinity) - (b.g.agent.since ?? Infinity));
+      if (asking.length) return this.openSend("ask", asking[0].space, { agent: asking[0].g.agent });
       notify({ title: "No agent is asking you anything", level: "info", timeout: 3000 });
       return;
     }
@@ -345,13 +351,14 @@ export default class OrchestratorBoard extends View {
       .when(open > 0, (el) => el.child(div().text_size(10.5).text_color(t.dim).child(`${open} open PR${open === 1 ? "" : "s"}`)));
   }
 
-  // merged: how many merged or closed today to mention (the side list leaves them out; the kanban shows them).
-  notes(t, s, merged = 0) {
+  // merged: how many merged or closed today to mention (the side list leaves them out; the kanban
+  // shows them). The side list (list) leaves out the older ones too.
+  notes(t, s, merged = 0, list = false) {
     const out = [];
     const note = (text) => div().px(6).text_size(11).text_color(t.dim).child(text);
     if (s.space.machine) out.push(note("PRs are only found for spaces on this computer."));
     if (merged) out.push(note(`${merged} merged or closed today`));
-    if (s.older) out.push(note(`${s.older} merged or closed before today`));
+    if (s.older && !list) out.push(note(`${s.older} merged or closed before today`));
     if (s.hiddenCount) out.push(div().id(`unhide-${s.space.id}`).px(6).text_size(11).text_color(t.dim).cursor_pointer()
       .hover((st) => st.text_color(t.foreground)).on_click(() => unhide(s.space.id)).child(`${s.hiddenCount} hidden · show`));
     return out;
@@ -361,7 +368,7 @@ export default class OrchestratorBoard extends View {
     const E = engine();
     const tip = E.error ? `GitHub: ${E.error}`
       : `${E.lastGithub ? `Checked ${ago(Date.now() - E.lastGithub)}` : "Not checked yet"}. Click to check now.\n`
-        + `Since ${new Date(E.stats.since).toLocaleTimeString()}: ${E.stats.processes} processes, ${E.stats.requests} GitHub requests, ${E.stats.reads} terminal reads.`;
+        + `Since ${new Date(E.stats.since).toLocaleTimeString()}: ${E.stats.processes} processes, ${E.stats.requests} GitHub requests, ${E.stats.reads} terminal reads (${E.stats.viewReads} in Herdr's own view).`;
     return div().id("refresh").flex_none().px(4).text_size(11).text_color(E.error ? t.blocked : t.dim).cursor_pointer()
       .hover((s) => s.text_color(t.foreground)).tooltip(tip)
       .on_click((_e, cx) => tick(cx, true))
@@ -389,17 +396,20 @@ export default class OrchestratorBoard extends View {
       // Only what's still in play: merged and closed PRs are on the kanban.
       let merged = 0;
       for (const g of s.groups) {
-        items.push(this.groupHeader(t, s.space, g));
         const open = g.prs.filter((c) => c.column !== "done");
         merged += g.prs.length - open.length;
+        // An ended agent, or Other PRs, with nothing open left: only on the kanban.
+        if ((g.ended || g.id === "other") && !open.length) continue;
+        items.push(this.groupHeader(t, s.space, g));
         // Its PRs, indented under it on a guide line.
         if (open.length) items.push(v_flex().flex_none().ml(13).pl(9).gap(6).border_l(1).border_color(t.border)
           .children(open.sort((a, b) => rank(a) - rank(b)).map((c) => this.card(t, s.space, c, g))));
       }
       if (!s.groups.length) items.push(div().px(6).text_size(11.5).text_color(t.dim).child("No agents or PRs yet."));
-      items.push(...this.notes(t, s, merged));
+      items.push(...this.notes(t, s, merged, true));
     }
-    return v_flex().size_full().min_h(0).bg(t.chrome).rounded(10).border(1).border_color(t.border).text_size(13)
+    // Bare: the layout's block gives the background and rounded corners (Herdr 0.1.19's sheet look).
+    return v_flex().size_full().min_h(0).bg(t.background).text_size(13)
       .child(h_flex().px(12).h(40).flex_none().items_center().gap(8)
         .child(div().text_size(11.5).font_medium().text_color(t.dim).child("Board"))
         .when(needs > 0, (el) => el.child(div().text_size(11).text_color(t.blocked).child(`${needs} need${needs === 1 ? "s" : ""} you`)))
@@ -432,7 +442,7 @@ export default class OrchestratorBoard extends View {
     const spacesEls = all.map((s) => v_flex().id(`space-${s.space.id}`).flex_none().gap(8).pb(10).border_b(1).border_color(t.border)
       .child(this.spaceHeader(t, s, s.folded))
       .when(!s.folded, (el) => el.children(s.groups.map((g) => lane(s, g))).children(this.notes(t, s))));
-    return v_flex().size_full().min_h(0).bg(t.chrome).rounded(10).border(1).border_color(t.border).text_size(13).px(14).pb(10).gap(8)
+    return v_flex().size_full().min_h(0).bg(t.background).text_size(13).px(14).pb(10).gap(8)
       .child(h_flex().h(40).flex_none().items_center().gap(10)
         .child(div().text_size(13).font_medium().text_color(t.foreground).child("Board"))
         .child(h_flex().p(2).gap(2).rounded(7).border(1).border_color(t.border)

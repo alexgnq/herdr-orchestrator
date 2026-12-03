@@ -2,8 +2,8 @@
 // the question on its screen, and send the answer. GitHub is asked only when you click; nothing is
 // sent before you press Send in the preview.
 
-import { hc } from "herdr";
-import { githubQuery, githubText } from "./engine.js";
+import { hc, run, terminalRows } from "herdr";
+import { githubQuery, githubText, viewText } from "./engine.js";
 import { parsePr } from "./github.js";
 import { failedChecks, failureExcerpt, ciMessage, threadsMessage, parseOptions, screenTail } from "./rounds.js";
 
@@ -66,11 +66,16 @@ export async function threadsRound(url) {
   return threadsMessage({ url, number: p.number, repo: p.repo, threads });
 }
 
-// The end of an agent's screen and the choices on it, if it shows a picker.
+// The end of an agent's screen and the choices on it, if it shows a picker: from Herdr's own view,
+// else from hc.
 export async function readQuestion(terminal) {
-  const r = await hc(["read", terminal]);
-  if (r.code !== 0) throw failure(r, "Can't read the terminal");
-  return { tail: screenTail(r.stdout), options: parseOptions(screenTail(r.stdout, 40)) };
+  let text = viewText(terminal, 80);
+  if (text === null) {
+    const r = await hc(["read", terminal]);
+    if (r.code !== 0) throw failure(r, "Can't read the terminal");
+    text = r.stdout;
+  }
+  return { tail: screenTail(text), options: parseOptions(screenTail(text, 40)) };
 }
 
 // force: type even into an agent that shows a dialog (an answer you wrote on purpose). Without it,
@@ -80,7 +85,13 @@ export async function sendText(terminal, text, force = false) {
   if (r.code !== 0) throw failure(r, "Sending failed");
 }
 
+// Keys for a choice: through Herdr's own view when it has one (in the terminal's own keyboard mode),
+// else with hc.
 export async function pressKeys(terminal, keys) {
+  if (terminalRows(terminal, 0, 1)) {
+    for (const k of keys) run("terminal.send_key", { keys: k, terminal });
+    return;
+  }
   const r = await hc(["keys", terminal, ...keys]);
   if (r.code !== 0) throw failure(r, "Sending keys failed");
 }

@@ -9,20 +9,27 @@ worked out from GitHub and the agents' status. `cmd-k` swaps the terminals for a
 
 ## What you see
 
-Left to right, the same as Herdr's `main` layout with a third column:
+Herdr 0.1.19's `main` (the sheet look), with the board added. Left to right:
 
-- **Sidebar** (268 px, chrome): Herdr's own `spaces`, `agents` and `workspace-chrome`, unchanged.
-- **Work column**: Herdr's `tabs` bar (42 px), then `work-stack`, a header-less stack that shows
-  either the active tab's terminals (`main`, panes as cards with the `pane` header, 8 px gaps,
-  10 px radius) or the kanban (`kanban`). Herdr's Files and Changes panel (`panel`, hidden at start)
-  sits right of it, then `board` (320 px, min 240, max 600). The status bar runs along the bottom.
+- **Sidebar** (268 px, chrome): Herdr's own `sheet-side` (top, spaces, agents, foot), unchanged.
+- **Work column**: Herdr's `sheet-tabs` (46 px), then the `sheet` (background color, 11 px rounded
+  corners) holding `work-stack`, a header-less stack that shows either the active tab's terminals
+  (`main`) or the kanban (`kanban`), and Herdr's bare Files and Changes panel (`panel`, hidden at
+  start). Right of the sheet, an 8 px gap and `board-card`, a column with the same background and
+  11 px corners (320 px, min 240, max 600) holding the `board` block.
+- **Options** in Settings › Look: Herdr's `pane_gaps`, `sidebar_button`, `space_marks` (color dots
+  by default) and `helpers`, then `board` (show / hide: hides `board-card` and `board-gap`) and
+  `board_width` (280 / 320 / 420 px on `board-card`).
 - **Side board**: a 40 px header ("Board", "N need you" in the blocked color, a kanban button, ↻),
   then each space with agents or PRs (the shown space always):
   - a space header: fold chevron, name (foreground when shown, muted otherwise), its machine for
     remote spaces, "asks you" (blocked color) when folded and an agent asks, "N open PRs";
   - an agent header per agent (30 px): program icon (14 px), name (12.5 px, medium; muted when
-    ended), "ended", "N open", "no open PRs" or "no PRs", an **Answer…** button and a blocked-color border when it
-    asks, its status (spinner working, filled dot blocked or done, ring idle);
+    ended), "ended", "N open", "no open PRs" or "no PRs", how long since its state changed
+    (`agents()` `since`: "asks · 6m" in the blocked color, else dim "25m"), an **Answer…** button
+    and a blocked-color border when it asks, its status (spinner working, filled dot blocked or
+    done, ring idle). Agents that ask come first, the one that waited longest first. In the side
+    list an ended agent or Other PRs with nothing open is left out;
   - its open PRs under it, indented 13 px on a 1 px guide line, ordered Needs you, Ready, In
     review; merged and closed ones are left out (the kanban has them), and the space's notes say
     "N merged or closed today". The header says "no open PRs" when all its PRs are done.
@@ -87,9 +94,11 @@ Left to right, the same as Herdr's `main` layout with a third column:
   you posts "CI failed: repo #n". Clicking either shows the kanban. Herdr already notifies when an
   agent asks, so the board doesn't. The Dock badge counts agents that ask and PRs in Needs you; it is
   set from scratch when the board starts.
-- **What it costs**: a terminal is read (`hc read --json`) when its turn or status changed and it
-  isn't working: the whole history the first time, the last 400 lines after. A screen-only agent
-  (Claude Code) is also read once a minute while it works. GitHub is one GraphQL request with an alias
+- **What it costs**: a terminal is read when its turn or status changed and it isn't working: 4000
+  rows the first time, 400 after. It reads Herdr's own view (`terminalRows`, in-process, wrapped rows
+  joined exactly, Claude Code's history included); a terminal without a view is read with
+  `hc read --json`, and if hc can give only its screen, it's also read once a minute while it
+  works. Answer choices go with `terminal.send_key` (or `hc keys` without a view). GitHub is one GraphQL request with an alias
   per PR and branch, every 30 s while CI runs or an agent works on a PR, every 5 min otherwise, never
   with nothing open, never while the window is hidden; the buttons ask GitHub only when clicked.
   Merged and closed PRs are saved and not asked again; a reference GitHub has no PR for is rejected
@@ -98,9 +107,11 @@ Left to right, the same as Herdr's `main` layout with a third column:
 
 ## Built from
 
-- `layouts/orchestrator.json`: `main`'s tree with `work-stack` (`main`: `{ "tab": "active" }`,
-  `kanban`: `orchestrator-board` with `{ "view": "kanban" }`) and the `board` block
-  (`orchestrator-board`, no props). No theme or fonts: it follows the person's settings.
+- `layouts/orchestrator.json`: 0.1.19's `main` tree and options, with `work-stack` (`main`:
+  `{ "tab": "active" }`, `kanban`: `orchestrator-board` with `{ "view": "kanban" }`), `board-gap`,
+  and `board-card` holding the `board` block (`orchestrator-board`, no props). Both views draw no
+  frame of their own: the layout gives background and corners. No theme or fonts.
+- `mod.json`: `place: none`, and `palette` entries for `kanban`, `answer` and `refresh`.
 - `mods/orchestrator-board/`:
   - `main.js`: the views; `props().view` picks one. Each copy ticks the engine every 5 s and listens
     for `kanban`, `refresh`, `answer` and `send:…` commands.
@@ -157,6 +168,10 @@ Left to right, the same as Herdr's `main` layout with a third column:
   hint); only a typed answer passes `--force`.
 - Agents draw dialogs in boxes, and a small pane may not show the whole question; strip the frames,
   and offer to go to the agent.
+- `corners` go on a row, column or stack, not a block; a row needs `children`, even empty. Herdr
+  keeps the last good layout and says why in `herdr-app status`.
+- `terminalRows` reads at most 128 rows a call and needs Herdr to have a view of the terminal;
+  it returns null otherwise. Empty cells are "" (write a space); `wrapped` joins a row to the next.
 - Only GitHub. PRs are found for spaces on this computer only; remote spaces show their agents.
 - GitHub's search `checks:failure` also matches PRs whose older runs failed; the board goes by the
   latest commit's status (`statusCheckRollup`).

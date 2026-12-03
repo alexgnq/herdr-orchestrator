@@ -15,9 +15,9 @@
 //     are dropped
 //   - `git remote` runs once per work-branch folder, `gh auth token` once; the token stays in memory
 
-import { spaces, panes, terminals, exec, hc, appHome, window, setShared, notify, setBadge, layout, run } from "herdr";
+import { spaces, panes, terminals, agents as agentList, terminalRows, exec, hc, appHome, window, setShared, notify, setBadge, layout, run } from "herdr";
 import * as fs from "fs/promises";
-import { prRefs, createdLinks } from "./urls.js";
+import { prRefs, createdLinks, rowsText } from "./urls.js";
 import { API, buildQuery, readResult, parseRemote } from "./github.js";
 import { groupsOf, namedBy, agentName, workBranch, pending, nextBadge } from "./model.js";
 
@@ -30,7 +30,23 @@ const REJECTED_MS = 7 * 86400000; // a reference that isn't a PR is not asked ab
 const SCREEN_MS = 60000; // a working agent whose history hc can't read is read this often
 // Part of the turn|status each terminal was last read at: raise it when reading finds more (a new
 // kind of reference), and every terminal is read once more.
-const READ_VERSION = 4;
+const READ_VERSION = 5;
+const FIRST_ROWS = 4000; // rows of history read the first time from Herdr's own view
+const LATER_ROWS = 400;  // rows read after that
+
+// A terminal's text from Herdr's own view of it, in-process: no hc, and wrapped rows joined exactly.
+// Null when Herdr has no view of that terminal (then hc reads it).
+export function viewText(address, rows) {
+  const probe = terminalRows(address, 0, 1);
+  if (!probe) return null;
+  const parts = [];
+  for (let from = Math.max(0, probe.total - rows); from < probe.total; from += 128) {
+    const got = terminalRows(address, from, Math.min(128, probe.total - from));
+    if (!got) return null;
+    parts.push(...got.rows);
+  }
+  return rowsText(parts);
+}
 const BATCH = 40;
 const REV = "orchestrator-board.rev";
 
@@ -55,7 +71,7 @@ const E = {
   rev: 0,
   dirty: false,
   lastToggle: 0,
-  stats: { since: Date.now(), processes: 0, requests: 0, reads: 0 },
+  stats: { since: Date.now(), processes: 0, requests: 0, reads: 0, viewReads: 0 },
 };
 
 const statePath = () => `${appHome()}/orchestrator-board.state.json`;
@@ -176,9 +192,11 @@ function panesBySpace(all) {
   return out;
 }
 
-// Every space's agent groups (model.js) from what Herdr and GitHub know now.
+// Every space's agent groups (model.js) from what Herdr and GitHub know now. Each agent pane carries
+// `since`: when its state last changed (agents()), for how long it has asked, worked or waited.
 export function board(all = spaces()) {
-  const bySpace = panesBySpace(all);
+  const since = new Map(agentList().map((a) => [a.address, a.since]));
+  const bySpace = new Map([...panesBySpace(all)].map(([sp, list]) => [sp, list.map((p) => ({ ...p, since: since.get(p.terminal) ?? null }))]));
   const parents = Object.fromEntries(terminals().filter((t) => t.parent).map((t) => [t.address, t.parent]));
   return all.map((space) => {
     const hidden = E.state.hidden[space.id] ?? {};
@@ -371,17 +389,23 @@ export function tick(cx, force = false) {
       }
       for (const t of reads) {
         const first = !(t.address in E.state.sigs);
-        const r = await hc(["read", "--json", t.address, "--lines", first ? "100000" : "400"]).catch(() => null);
-        E.stats.processes++;
         E.stats.reads++;
         E.lastRead.set(t.address, Date.now());
         // A peek while it works leaves the turn's own read for when it ends.
         if (t.status !== "working") { E.state.sigs[t.address] = t.sig; E.dirty = true; }
+        // Herdr's own view first (in-process, it keeps what it showed); hc for terminals it has none of.
         let out = null;
-        try { out = r?.code === 0 ? JSON.parse(r.stdout) : null; } catch {}
+        const text = viewText(t.address, first ? FIRST_ROWS : LATER_ROWS);
+        if (text !== null) { out = { text, how: "view" }; E.stats.viewReads++; }
+        else {
+          const r = await hc(["read", "--json", t.address, "--lines", first ? "100000" : String(LATER_ROWS)]).catch(() => null);
+          E.stats.processes++;
+          try { out = r?.code === 0 ? JSON.parse(r.stdout) : null; } catch {}
+        }
         if (!out?.text) continue;
         // hc gives only the screen of a blocked agent too; that says nothing about its history.
         if (out.how === "screen" && t.status !== "blocked") E.screenOnly.add(t.address);
+        else if (out.how !== "screen") E.screenOnly.delete(t.address);
         for (const url of prRefs(out.text, ownersOf(t.space, agents))) remember(t.space, url, t.address);
         // The terminal that ran `gh pr create` for a PR created it: that decides whose it is.
         for (const url of createdLinks(out.text)) {

@@ -20,7 +20,7 @@ An agent that asks you something is marked on its own header, with an **Answer�
 
 ## Install
 
-You need the Herdr desktop app and the GitHub CLI (`gh`), logged in.
+You need the Herdr desktop app, 0.1.19 or newer, and the GitHub CLI (`gh`), logged in.
 
 1. Clone this repo.
 2. Copy `layouts/orchestrator.json`, `layouts/orchestrator.svg` and `mods/orchestrator-board/` into
@@ -41,9 +41,13 @@ To use a `gh` account other than the active one, create `~/.config/herdr-app/orc
 
 ## Use
 
+- It's Herdr's own look (0.1.19): the board is a rounded card beside the terminals. Settings ›
+  Look has the layout's options: **Board** (show or hide), **Board width**, and Herdr's own pane
+  gaps, sidebar button, space marks (color dots or letters) and helpers.
 - The **side board** lists each space, each agent in it, and that agent's open PRs under it, the
-  ones that need you first. Merged and closed PRs are left out there (a line says how many merged
-  today); the kanban shows them.
+  ones that need you first. An agent that asks you something comes first, with how long it has
+  waited ("asks · 6m"); others show how long they've worked or sat idle. Merged and closed PRs are
+  left out there (a line says how many merged today); the kanban shows them.
 - **⌘K** swaps the terminals for the full-width **kanban**, and back: per space, a lane per agent
   with its PRs in the columns. Its **All sessions / This space** switch shows every session or only
   the one you're in.
@@ -52,6 +56,8 @@ To use a `gh` account other than the active one, create `~/.config/herdr-app/orc
   (a fix round), its icon and status show at the end.
 - Click an agent to go to it. Click a PR to open it. Hover a PR to hide it (×).
 - An agent that has exited keeps its PRs under its last name, marked *ended*.
+- The command palette (⌘⇧P) has **Board: kanban or terminals**, **Board: answer the agent that
+  waited longest** and **Board: check PRs now**.
 
 ### Act from the board
 
@@ -60,7 +66,7 @@ until you press **Send**.
 
 - **Answer…** when an agent asks you something. You see its question (the end of its screen, without
   the boxes) and its choices as buttons; click one, or type an answer. **⌘⇧K** opens it for the
-  first agent that asks, in the shown space first.
+  agent that has waited longest.
 - **Send CI failure…** when a PR's CI failed. It fetches the failed checks of the latest commit and
   the failing part of each job's log, and sends it to the agent the PR is under, or another you pick.
 - **Send N threads…** when review threads are open. It sends every unresolved comment with its file,
@@ -96,7 +102,8 @@ you. With [Corgi's PR review](https://github.com/saefty/herdr-corgi) in your lay
 The board polls nothing it doesn't have to:
 
 - **Terminals:** it reads a terminal only when its agent finishes a turn or changes status, which is
-  when a new link can appear.
+  when a new link can appear. It reads from Herdr's own view of the terminal, inside the app, so
+  no process starts; only a terminal Herdr shows nowhere is read with `hc`.
 - **GitHub:** one request covers every PR and branch. It refreshes every 30 seconds while CI runs
   or an agent works on a PR, every 5 minutes once things settle, and not at all with nothing open
   or while the window is hidden. ↻ refreshes now.

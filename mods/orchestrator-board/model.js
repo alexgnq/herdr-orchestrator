@@ -102,5 +102,18 @@ export function groupsOf({ panes, prs, branchPr = {}, parents = {}, names = {}, 
     groups.push({ id: t, terminal: t, agent: null, name: names[t]?.name ?? t, program: names[t]?.program ?? null, ended: true, prs: list.sort(newest) });
   }
   if (owned.has("other")) groups.push({ id: "other", terminal: null, agent: null, name: "Other PRs", program: null, ended: false, prs: owned.get("other").sort(newest) });
-  return { groups, older };
+  return { groups: byWaiting(groups), older };
+}
+
+// Agents that ask you something first, the one that has waited longest first; the rest keep their order.
+export function byWaiting(groups) {
+  const asks = groups.filter((g) => g.agent?.status === "blocked").sort((a, b) => (a.agent.since ?? Infinity) - (b.agent.since ?? Infinity));
+  return [...asks, ...groups.filter((g) => g.agent?.status !== "blocked")];
+}
+
+// "4m", "2h", "3d": how long ago `since` (epoch ms) was, short.
+export function waited(since, now = Date.now()) {
+  if (!since) return "";
+  const m = Math.max(0, Math.floor((now - since) / 60000));
+  return m < 1 ? "now" : m < 60 ? `${m}m` : m < 1440 ? `${Math.floor(m / 60)}h` : `${Math.floor(m / 1440)}d`;
 }
