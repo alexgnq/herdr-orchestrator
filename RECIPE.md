@@ -77,8 +77,8 @@ Herdr 0.1.19's `main` (the sheet look), with the board added. Left to right:
   that dialog for a PR.
 - **Buttons** open a 780 px dialog (another copy of the mod, `props.view: "send"`) on the popover
   color: a 15 px title, the PR or the kind of ask under it, then:
-  - **Answer…** (an agent that is `blocked`): the end of its screen (`hc read`, frames and blank lines
-    removed, monospace), its numbered choices as buttons (the selected one with the accent border),
+  - **Answer…** (an agent that is `blocked`): the end of its screen (Herdr's view, else `hc read`;
+    frames and blank lines removed, monospace), its numbered choices as buttons (the selected one with the accent border),
     "Read the screen again", "Go to the agent", and a three-row text box. A choice sends the arrow
     keys and Enter (`hc keys`); typed text goes with `hc send --force`.
   - **Send CI failure…**: "To" chips of the space's agents (the one the PR is under first), and an
@@ -121,7 +121,8 @@ Herdr 0.1.19's `main` (the sheet look), with the board added. Left to right:
     `git -C <cwd> remote get-url origin` and `gh auth token`, `fetch` to GitHub's API, `notify`,
     `setBadge`, and `layout.select`, `layout.show`, `space.select`, `pane.focus`. Opens links with
     `open`.
-  - `actions.js`: what the buttons do (GitHub queries on click, `hc read`, `hc send`, `hc keys`).
+  - `actions.js`: what the buttons do: GitHub queries on click, the agent's screen (Herdr's view,
+    else `hc read`), `hc send`, and keys with `terminal.send_key` (else `hc keys`).
   - `model.js` (groups, owners and columns), `github.js` (the query, values as GraphQL variables),
     `urls.js` (links and references in terminal text) and `rounds.js` (log excerpts, messages, an
     agent's choices and the keys that pick one): pure, tested under node.

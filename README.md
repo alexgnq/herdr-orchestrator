@@ -2,7 +2,7 @@
 
 A [Herdr](https://herdr.dev) layout for running several coding agents at once. Each space is one
 session. A board beside the terminals shows every agent in it, and under each agent the pull requests
-it coordinates, in any repo, from opened to merged. PRs move between stages by themselves; you never
+it created, in any repo, from opened to merged. PRs move between stages by themselves; you never
 drag one.
 
 ![The kanban: a lane per agent, its PRs in Needs you, In review, Ready and Merged](preview.png)
@@ -86,9 +86,8 @@ you. With [Corgi's PR review](https://github.com/saefty/herdr-corgi) in your lay
   references agents write, like `billing-api#467` or `octo/tools#12`. A short `repo#123` counts for
   the owners of the repos the space's agents work in. GitHub confirms each one; an issue or a word
   that only looks like a repo is dropped. A bare `#467` doesn't count: it doesn't say which repo.
-- **When it reads:** when an agent finishes a turn, changes status or exits. Claude Code keeps no
-  history that can be read back, only its screen, so while one works the board also reads its screen
-  once a minute; otherwise a link could scroll away before the turn ends.
+- **When it reads:** when an agent finishes a turn, changes status or exits. It reads the whole
+  history Herdr shows, Claude Code's included.
 - **Branches:** it also asks GitHub for the PR of every pane's branch, so give each agent its own
   worktree.
 - **Which agent:** a PR goes under the agent that created it. That's the terminal where
@@ -124,9 +123,10 @@ Hover ↻ to see how many processes and requests it has used since it started.
 
 ## Develop
 
-`node --test` runs the tests of the parts that don't need Herdr: finding links, the GitHub query and
-the column rules. After changing the mod, `herdr-app check ~/.config/herdr-app/mods/orchestrator-board`.
-[RECIPE.md](RECIPE.md) describes the whole thing for an agent that builds it from scratch.
+[AGENTS.md](AGENTS.md) is the guide for changing it: the change loop, how to test beside someone
+working in the window, the rules for this public repo, the decisions behind the design and what's
+still open. [RECIPE.md](RECIPE.md) is the spec: everything the board shows and does, detailed
+enough to rebuild it. `node --test` runs the tests of the parts that need no Herdr.
 
 ## License
 
